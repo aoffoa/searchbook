@@ -12,14 +12,17 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
 import zipfile
 import uuid
+from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import auth_store
 import crypto_store
 import requests
 from bs4 import BeautifulSoup
@@ -42,6 +45,7 @@ DATA = BASE / "data"
 PROJECTS_DIR = DATA / "projects"
 PROJECTS_JSON = DATA / "projects.json"
 ACTIVE_JSON = DATA / "active.json"
+AUTH_JSON = DATA / "auth.json"  # password hash + api_token (chmod 600)
 for _p in (DATA, PROJECTS_DIR):
     _p.mkdir(parents=True, exist_ok=True)
 
@@ -221,6 +225,346 @@ if _ENC_KEY:
 app = Flask(__name__, static_folder=str(BASE / "static"), static_url_path="")
 app.config["MAX_CONTENT_LENGTH"] = 512 * 1024 * 1024
 _lock = threading.Lock()
+
+# ---------------- password authentication ----------------
+# Gate: ถ้าตั้ง password แล้ว → /api/* ทุกตัวต้อง login (session cookie)
+# หรือส่ง X-SearchBook-Token (cron/สคริปต์ — token จาก data/auth.json, ใส่ใน .env ได้)
+# ยังไม่ตั้ง password → open (UI จะให้ตั้งครั้งแรก)
+_SESSIONS = auth_store.SessionStore()
+SESSION_COOKIE = "sb_session"
+PUBLIC_PATHS = {  # เปิดให้เรียกก่อน login (UI ต้องถามรหัสก่อน)
+    "/api/auth/status",
+    "/api/auth/setup",
+    "/api/auth/login",
+    "/api/auth/biometric-login",
+    "/api/auth/biometric-status",
+}
+
+
+def _auth_doc():
+    return auth_store.load_auth(AUTH_JSON)
+
+
+def _auth_enabled():
+    return auth_store.is_set(_auth_doc())
+
+
+def _session_key_from_request():
+    raw = request.headers.get("Cookie") or ""
+    if not raw:
+        return None
+    try:
+        c = SimpleCookie(raw)
+        m = c.get(SESSION_COOKIE)
+        return m.value if m else None
+    except Exception:
+        return None
+
+
+def _request_authed():
+    if not _auth_enabled():
+        return True  # ยังไม่ตั้ง password → open
+    if auth_store.api_token_ok(AUTH_JSON, request.headers.get("X-SearchBook-Token") or ""):
+        return True  # cron / สคริปต์
+    return _SESSIONS.valid(_session_key_from_request())
+
+
+@app.before_request
+def _auth_gate():
+    p = request.path
+    if p in PUBLIC_PATHS:
+        return None
+    if not (p.startswith("/api/") or p == "/"):
+        return None  # static assets + index.html → เปิด (UI login overlay กันเอง)
+    if _request_authed():
+        return None
+    if p == "/":
+        return None  # index.html เปิดได้ — UI จะโชว์ login/setup overlay เอง
+    return jsonify({"error": "unauthorized", "auth_required": True}), 401
+
+
+def _set_session_cookie(resp, key):
+    resp.set_cookie(
+        SESSION_COOKIE, key,
+        max_age=auth_store.SESSION_TTL,
+        httponly=True, samesite="Lax", path="/",
+    )
+    return resp
+
+
+def _clear_session_cookie(resp):
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+def _auth_json_body():
+    return request.get_json(silent=True) or {}
+
+
+ENV_PATH = BASE / ".env"  # path ไฟล์ .env (tests ชี้ไป sandbox ได้)
+
+
+def _upsert_env(key: str, value: str):
+    """เขียน/อัปเดต KEY=VALUE ใน .env (atomic) — ใช้ sync API token ให้ cron
+    อ่านได้เอง (token เปลี่ยนตอน change password → cron ต้องได้ token ใหม่เสมอ)."""
+    env_path = ENV_PATH
+    lines = []
+    if env_path.exists():
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    found = False
+    for i, line in enumerate(lines):
+        if line.strip().startswith(key + "="):
+            lines[i] = f"{key}={value}"
+            found = True
+    if not found:
+        lines.append(f"{key}={value}")
+    tmp = env_path.parent / (env_path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except Exception:
+        pass
+    os.replace(tmp, env_path)
+
+
+@app.get("/api/auth/status")
+def api_auth_status():
+    """สถานะ auth (ไม่เปิดเผย hash/token)."""
+    return jsonify({
+        "enabled": _auth_enabled(),
+        "authenticated": _request_authed() if _auth_enabled() else None,
+    })
+
+
+@app.post("/api/auth/setup")
+def api_auth_setup():
+    """ตั้ง password ครั้งแรก (ใช้ได้เฉพาะตอนยังไม่ตั้ง)."""
+    if _auth_enabled():
+        return jsonify({"error": "password ตั้งไว้แล้ว — ใช้เปลี่ยนรหัสในเมนู 🔑"}), 409
+    body = _auth_json_body()
+    pw = (body.get("password") or "").strip()
+    if len(pw) < 4:
+        return jsonify({"error": "รหัสผ่านสั้นเกินไป (อย่างน้อย 4 ตัวอักษร)"}), 400
+    pw2 = body.get("password2") or pw
+    if pw != pw2:
+        return jsonify({"error": "รหัสยืนยันไม่ตรงกับรหัสตั้งใหม่"}), 400
+    doc = auth_store.set_password(AUTH_JSON, pw)
+    _upsert_env("SEARCHBOOK_API_TOKEN", doc.get("api_token") or "")  # cron อ่าน .env ได้เลย
+    key = _SESSIONS.issue()
+    return _set_session_cookie(jsonify({
+        "ok": True,
+        "message": "ตั้งรหัสผ่านแล้ว — เริ่มใช้งานได้",
+        "api_token": doc.get("api_token"),
+    }), key)
+
+
+@app.post("/api/auth/login")
+def api_auth_login():
+    doc = _auth_doc()
+    body = _auth_json_body()
+    pw = body.get("password") or ""
+    if not _auth_enabled():
+        return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
+    if not auth_store.verify_password(pw, doc["salt"], doc["hash"], doc["iterations"]):
+        return jsonify({"error": "รหัสผ่านไม่ถูกต้อง"}), 401
+    key = _SESSIONS.issue()
+    return _set_session_cookie(jsonify({"ok": True}), key)
+
+
+@app.post("/api/auth/change")
+def api_auth_change():
+    """เปลี่ยนรหัสผ่าน (ต้อง login อยู่) — session เดิมหมดอายุ → login ใหม่."""
+    if not _auth_enabled():
+        return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
+    body = _auth_json_body()
+    old = body.get("old_password") or ""
+    new = (body.get("new_password") or "").strip()
+    if len(new) < 4:
+        return jsonify({"error": "รหัสใหม่สั้นเกินไป (อย่างน้อย 4 ตัวอักษร)"}), 400
+    try:
+        doc = auth_store.change_password(AUTH_JSON, old, new)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    _upsert_env("SEARCHBOOK_API_TOKEN", doc.get("api_token") or "")  # cron ได้ token ใหม่
+    _SESSIONS.revoke_all()  # ทุก session (รวมตัวนี้) หมดอายุ → UI จะ login ใหม่
+    return _clear_session_cookie(jsonify({
+        "ok": True,
+        "message": "เปลี่ยนรหัสผ่านแล้ว — กรุณาเข้าระบบอีกครั้ง",
+        "relogin": True,
+    }))
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout():
+    _SESSIONS.revoke(_session_key_from_request())
+    return _clear_session_cookie(jsonify({"ok": True}))
+
+
+@app.post("/api/auth/api-token")
+def api_auth_api_token():
+    """(Re)issue API token สำหรับ cron/สคริปต์ (ต้อง login อยู่)."""
+    if not _auth_enabled():
+        return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
+    token = auth_store.new_api_token(AUTH_JSON)
+    _upsert_env("SEARCHBOOK_API_TOKEN", token)  # cron ได้ token ใหม่
+    return jsonify({"ok": True, "api_token": token})
+
+
+# ---------------- Touch ID (biometric login — local-only) ----------------
+# Design (security model):
+# - enroll: สร้าง EC P-256 key pair (Python) — private key → data/biometric.key (chmod 600,
+#   ไม่ออกจาก server), public key (SPKI-DER hex) → auth.json
+# - login: server สร้าง challenge (hex 16B, ใช้ครั้งเดียว) → รัน native helper
+#   (tools/touchid_helper) ซึ่งใช้ LocalAuthentication (Touch ID) + private key
+#   เซ็น challenge → server verify ด้วย public key → ผ่าน = session cookie
+# - private key อยู่กับ Touch ID: ทุกครั้งที่เซ็น ต้องผ่านสแกนนิ้วเสมอ (LAContext gate ก่อน sign)
+# - browser ไม่รัน helper เอง (web page รัน binary ไม่ได้) — endpoint biometric-login
+#   รัน helper ให้, response ค้างถึงสแกนเสร็จ (≤120s)
+BIOM_KEY = DATA / "biometric.key"
+
+
+def _biom_helper_path():
+    return os.environ.get("SEARCHBOOK_TID_HELPER") or str(BASE / "bin" / "touchid_helper")
+
+
+_BIOM_CAPABLE_CACHE = [None, 0.0]  # [capable|None, checked_at] — cache 60s
+
+
+def _biom_capable() -> bool:
+    """เครื่องมี Touch ID + evaluate ได้ไหม (เรียก helper probe — cache 60s)."""
+    now = time.time()
+    if _BIOM_CAPABLE_CACHE[0] is not None and now - _BIOM_CAPABLE_CACHE[1] < 60:
+        return _BIOM_CAPABLE_CACHE[0]
+    try:
+        import subprocess
+        r = subprocess.run([_biom_helper_path(), "probe"], capture_output=True,
+                           text=True, timeout=5)
+        cap = r.stdout.strip().startswith("CAPABLE")
+    except Exception:
+        cap = False
+    _BIOM_CAPABLE_CACHE[0], _BIOM_CAPABLE_CACHE[1] = cap, now
+    return cap
+
+
+def _biom_verify_signature(pub_hex: str, challenge_hex: str, sig_hex: str) -> bool:
+    """verify ECDSA P-256 signature.
+    pub_hex:  SPKI-DER public key (จาก enroll)
+    challenge_hex: challenge (verify กับ bytes.fromhex — ตรงกับ Swift ที่ sign raw bytes)
+    sig_hex:  64 bytes raw r||s (Swift CryptoKit rawRepresentation) → แปลงเป็น DER ก่อน verify"""
+    try:
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+        from cryptography.hazmat.primitives import serialization, hashes
+        pub = serialization.load_der_public_key(bytes.fromhex(pub_hex))
+        if not isinstance(pub, ec.EllipticCurvePublicKey):
+            return False
+        sig = bytes.fromhex(sig_hex)
+        if len(sig) != 64:
+            return False
+        r = int.from_bytes(sig[:32], "big")
+        s = int.from_bytes(sig[32:], "big")
+        der_sig = encode_dss_signature(r, s)
+        pub.verify(der_sig, bytes.fromhex(challenge_hex), ec.ECDSA(hashes.SHA256()))
+        return True
+    except Exception:
+        return False
+
+
+@app.get("/api/auth/biometric-status")
+def api_biometric_status():
+    """สถานะ Touch ID (ไม่เปิดเผย key)."""
+    doc = _auth_doc()
+    enrolled = bool(doc.get("biom_pub"))
+    return jsonify({
+        "enabled": _auth_enabled(),
+        "enrolled": enrolled,
+        "capable": _biom_capable(),
+    })
+
+
+@app.post("/api/auth/biometric-enroll")
+def api_biometric_enroll():
+    """ตั้ง Touch ID (ต้อง login อยู่) — สร้าง keypair + เก็บ public ใน auth.json."""
+    if not _auth_enabled():
+        return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
+    try:
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives import serialization
+        priv = ec.generate_private_key(ec.SECP256R1())
+        pub_bytes = priv.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        priv_bytes = priv.private_bytes(
+            serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption())
+    except Exception as e:
+        return jsonify({"error": f"สร้าง key ไม่ได้: {e}"}), 500
+    # private key → ไฟล์ chmod 600 (atomic)
+    BIOM_KEY.parent.mkdir(parents=True, exist_ok=True)
+    tmp = BIOM_KEY.parent / (BIOM_KEY.name + ".tmp")
+    tmp.write_bytes(priv_bytes)
+    try:
+        os.chmod(tmp, 0o600)
+    except Exception:
+        pass
+    os.replace(tmp, BIOM_KEY)
+    # public key → auth.json (ผ่าน auth_store)
+    doc = _auth_doc()
+    doc["biom_pub"] = pub_bytes.hex()
+    doc["biom_enrolled_at"] = int(time.time())
+    auth_store._write(AUTH_JSON, doc)
+    return jsonify({"ok": True, "message": "เปิดใช้ Touch ID แล้ว"})
+
+
+@app.post("/api/auth/biometric-disenroll")
+def api_biometric_disenroll():
+    """ปิด Touch ID (ต้อง login อยู่) — ลบ private key + public จาก auth.json."""
+    doc = _auth_doc()
+    doc.pop("biom_pub", None)
+    doc.pop("biom_enrolled_at", None)
+    auth_store._write(AUTH_JSON, doc)
+    try:
+        if BIOM_KEY.exists():
+            BIOM_KEY.unlink()
+    except Exception:
+        pass
+    return jsonify({"ok": True, "message": "ปิด Touch ID แล้ว"})
+
+
+@app.post("/api/auth/biometric-login")
+def api_biometric_login():
+    """Touch ID login — server รัน native helper เอง (browser ไม่รัน binary ได้).
+    helper แสดงป๊อป Touch ID บนเครื่อง → รอสแกน → เซ็น challenge ด้วย private key
+    → คืน signature กลับให้ server verify (key + signature ไม่ผ่าน browser)."""
+    if not _auth_enabled():
+        return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
+    doc = _auth_doc()
+    if not doc.get("biom_pub"):
+        return jsonify({"error": "ยังไม่ได้ตั้ง Touch ID"}), 400
+    if not BIOM_KEY.exists():
+        return jsonify({"error": "ไม่พบ Touch ID key — ตั้งใหม่"}), 400
+    import secrets as _sec
+    import subprocess
+    chal = _sec.token_hex(16)
+    helper = _biom_helper_path()
+    if not os.path.exists(helper):
+        return jsonify({"error": "ไม่พบ touchid_helper (bin/touchid_helper)"}), 500
+    try:
+        r = subprocess.run([helper, "verify", chal, str(BIOM_KEY)],
+                           capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return jsonify({"error": "รอ Touch ID นานเกินไป — ลองใหม่"}), 408
+    out = (r.stdout or "").strip()
+    if r.returncode != 0 or not out.startswith("OK "):
+        msg = {5: "ปฏิเสธการสแกนนิ้ว", 4: "เครื่องนี้ใช้ Touch ID ไม่ได้",
+               6: "Touch ID key เสีย — ตั้งใหม่", 3: "challenge error",
+               7: "สร้าง signature ไม่ได้"}.get(r.returncode, "สแกนล้มเหลว")
+        return jsonify({"error": msg, "code": r.returncode}), 401
+    sig = out[3:].strip()
+    if not _biom_verify_signature(doc["biom_pub"], chal, sig):
+        return jsonify({"error": "การยืนยัน signature ไม่ผ่าน"}), 401
+    key = _SESSIONS.issue()
+    return _set_session_cookie(
+        jsonify({"ok": True, "message": "เข้าระบบด้วย Touch ID แล้ว"}), key)
 
 
 @app.get("/api/encryption")

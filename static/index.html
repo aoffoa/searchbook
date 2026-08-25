@@ -26,6 +26,33 @@ input,textarea,select{font:inherit;color:var(--fg)}
 #calcPipBtn.on{background:var(--accent);border-color:var(--accent);color:#10131c}
 #backupBtn{width:34px;height:34px;border-radius:9px;background:var(--bg4);border:1px solid var(--line);color:var(--fg);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s;flex-shrink:0;margin-left:6px}
 #backupBtn:hover{background:#3a4152;border-color:var(--accent2);transform:translateY(-1px)}
+/* ── auth: lock screen (login / ตั้งครั้งแรก) + 🔒 menu ── */
+#authLock{position:fixed;inset:0;z-index:9999;background:var(--bg);display:flex;align-items:center;justify-content:center}
+#authLock.hide{display:none}
+#authLock .auth-card{width:min(400px,92vw);background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:28px 26px 22px;box-shadow:0 24px 70px rgba(0,0,0,.55)}
+#authLock .auth-logo{font-size:34px;text-align:center;margin-bottom:6px}
+#authLock h2{font-size:17px;text-align:center;margin-bottom:4px}
+#authLock .auth-sub{font-size:12.5px;color:var(--muted);text-align:center;line-height:1.6;margin-bottom:18px}
+#authLock .field{margin-bottom:12px}
+#authLock .auth-err{color:var(--bad);font-size:12.5px;min-height:16px;text-align:center;margin-bottom:8px}
+#authLock .auth-foot{margin-top:14px;font-size:11px;color:var(--muted);text-align:center;line-height:1.5}
+#authLock .btn-primary{width:100%}
+#authLock .auth-or{margin-top:12px}
+#authLock .auth-or-line{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px}
+#authLock .auth-or-line::before,#authLock .auth-or-line::after{content:"";flex:1;height:1px;background:var(--line)}
+#authLock .auth-or-line span{padding:0 4px}
+#authTid{width:100%;margin-top:10px;padding:10px 14px;border-radius:9px;background:var(--bg3);border:1px solid var(--line);color:var(--fg);font-size:13.5px;cursor:pointer;transition:all .15s}
+#authTid:hover{border-color:var(--accent2);background:var(--bg4)}
+#authTid:disabled{opacity:.6;cursor:wait}
+#authTid.scanning{border-color:var(--accent);background:rgba(124,158,255,.08)}
+#authBtn{width:34px;height:34px;border-radius:9px;background:var(--bg4);border:1px solid var(--line);color:var(--fg);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s;flex-shrink:0;margin-left:6px}
+#authBtn:hover{background:#3a4152;border-color:var(--accent2);transform:translateY(-1px)}
+#authMenu{position:fixed;z-index:950;background:var(--bg2);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 44px rgba(0,0,0,.55);display:none;flex-direction:column;padding:6px;width:236px}
+#authMenu.show{display:flex}
+#authMenu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:none;color:var(--fg);font-size:13px;padding:9px 11px;border-radius:8px;cursor:pointer}
+#authMenu button:hover{background:var(--bg4)}
+#authMenu .menu-sep{height:1px;background:var(--line);margin:5px 6px}
+#authMenu .menu-note{font-size:11px;color:var(--muted);padding:7px 11px 5px;line-height:1.5}
 #clockBox{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;padding:3px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg4);font-variant-numeric:tabular-nums;flex-shrink:0}
 #clockTime{font-size:15px;font-weight:700;letter-spacing:.5px}
 #clockDate{font-size:10px;color:var(--muted)}
@@ -423,6 +450,7 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
   <button id="calcPipBtn" title="เปิด/ปิดเครื่องคิดเลข" aria-label="เครื่องคิดเลข">🧮</button>
   <button id="notePipBtn" title="เปิด/ปิดโน้ตข้อมูล" aria-label="โน้ตข้อมูล">📝</button>
   <button id="backupBtn" title="สำรอง / กู้คืนข้อมูล" aria-label="สำรองข้อมูล">💾</button>
+  <button id="authBtn" title="รหัสผ่าน / การตั้งค่าความปลอดภัย" aria-label="รหัสผ่าน">🔒</button>
   <div id="clockBox" title="เวลาปัจจุบัน"><span id="clockTime">--:--:--</span><span id="clockDate"></span></div>
 </header>
 
@@ -755,6 +783,45 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
   </div>
 </div>
 
+<!-- ══════════ AUTH: lock screen (login / ตั้งรหัสครั้งแรก) ══════════ -->
+<div id="authLock">
+  <div class="auth-card">
+    <div class="auth-logo">📖</div>
+    <h2 id="authTitle">เข้าสู่ระบบ SearchBook</h2>
+    <div class="auth-sub" id="authSub">กรุณาใส่รหัสผ่านเพื่อใช้งาน</div>
+    <div class="field"><label for="authPw">รหัสผ่าน</label><input id="authPw" type="password" autocomplete="current-password" placeholder="••••••••"></div>
+    <div class="field" id="authPw2Field" style="display:none"><label for="authPw2">ยืนยันรหัสผ่าน</label><input id="authPw2" type="password" autocomplete="new-password" placeholder="••••••••"></div>
+    <div class="auth-err" id="authErr"></div>
+    <button class="btn-primary" id="authSubmit">เข้าสู่ระบบ</button>
+    <div id="authTidWrap" class="auth-or" style="display:none">
+      <div class="auth-or-line"><span>หรือ</span></div>
+      <button id="authTid" type="button">👆 เข้าระบบด้วย Touch ID</button>
+    </div>
+    <div class="auth-foot">🔐 ข้อมูลทั้งหมดอยู่ในเครื่องนี้ · รหัสผ่านเก็บเป็น hash เท่านั้น (ไม่ plaintext)</div>
+  </div>
+</div>
+
+<!-- 🔒 menu (ตั้ง/เปลี่ยนรหัส, API token, ออกจากระบบ) -->
+<div id="authMenu" role="menu"></div>
+
+<!-- ══════════ AUTH: modal เปลี่ยนรหัสผ่าน ══════════ -->
+<div class="overlay" id="ovChangePw">
+  <div class="modal" style="width:min(440px,92vw)">
+    <div class="modal-head"><h3>🔑 เปลี่ยนรหัสผ่าน</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="field"><label for="cpOld">รหัสผ่านเดิม</label><input id="cpOld" type="password" autocomplete="current-password"></div>
+      <div class="field"><label for="cpNew">รหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)</label><input id="cpNew" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="cpNew2">ยืนยันรหัสผ่านใหม่</label><input id="cpNew2" type="password" autocomplete="new-password"></div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.6">⚠️ หลังเปลี่ยนรหัสผ่าน ระบบจะออกจากระบบทุกที่ (รวมถึงแท็บนี้) และต้อง login ใหม่ · API token (สำหรับ cron) จะถูกสร้างใหม่โดยอัตโนมัติ</div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errChangePw"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="cpSubmit">เปลี่ยนรหัสผ่าน</button>
+    </div>
+  </div>
+</div>
+
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -902,7 +969,7 @@ async function api(url, opts={}, ondata=null){
   const r = await fetch(url, init);
   if(!r.ok){
     let msg = r.statusText;
-    try{ const j = await r.json(); msg = j.error || j.message || msg; }catch(e){}
+    try{ const j = await r.json(); msg = j.error || j.message || msg; if(j && j.auth_required) authNeedLogin(); }catch(e){}
     throw new Error(msg);
   }
   if(ondata){
@@ -2039,6 +2106,8 @@ async function _loadBackups(){
   }catch(e){ toast("โหลด backup ไม่สำเร็จ: " + e.message, true); }
 }
 $("#backupBtn").onclick = () => { openModal("#ovBackup"); _loadBackups(); };
+$("#authBtn").onclick = _authOpenMenu;
+$("#cpSubmit").onclick = _changePwSubmit;
 
 /* ── นาฬิกาบอกเวลา (มุมขวาบน) ── */
 function _clockTick(){
@@ -2413,9 +2482,242 @@ document.addEventListener("keydown", e => {
   });
 })();
 
+/* ---------- auth (password gate) ---------- */
+let AUTH_READY = null;   // Promise — boot รอก่อนโหลดข้อมูล
+let authState = { enabled: false, authenticated: false, setup: false, biom: { capable: false, enrolled: false } };
+function _authLockEl(){ return $("#authLock"); }
+function authSetErr(msg){ const e = $("#authErr"); e.textContent = msg || ""; }
+function authNeedLogin(){
+  // 401 จาก api → session หมดอายุ/เปลี่ยนรหัสแล้ว → กลับ lock screen (login mode)
+  if(!authState.enabled) return;
+  authState.setup = false;
+  _authLockEl().classList.remove("hide");
+  $("#authTitle").textContent = "เข้าสู่ระบบ SearchBook";
+  $("#authSub").textContent = "กรุณาใส่รหัสผ่านเพื่อใช้งาน (session หมดอายุ หรือเพิ่งเปลี่ยนรหัสผ่าน)";
+  $("#authPw2Field").style.display = "none";
+  $("#authSubmit").textContent = "เข้าสู่ระบบ";
+  const pw = $("#authPw"); pw.value = ""; pw.focus();
+  _authTidProbe();
+}
+async function _authSubmit(){
+  const pw = $("#authPw").value;
+  const btn = $("#authSubmit");
+  btn.disabled = true;
+  authSetErr("");
+  try{
+    if(authState.setup){
+      const pw2 = $("#authPw2").value;
+      if(!pw) throw new Error("กรุณาใส่รหัสผ่าน");
+      if(pw.length < 4) throw new Error("รหัสผ่านสั้นเกินไป (อย่างน้อย 4 ตัวอักษร)");
+      if(pw !== pw2) throw new Error("รหัสยืนยันไม่ตรงกับรหัสตั้งใหม่");
+      await api("/api/auth/setup", { method: "POST", body: { password: pw, password2: pw2 } });
+    }else{
+      if(!pw) throw new Error("กรุณาใส่รหัสผ่าน");
+      await api("/api/auth/login", { method: "POST", body: { password: pw } });
+    }
+    authState.enabled = true; authState.authenticated = true; authState.setup = false;
+    _authLockEl().classList.add("hide");
+    $("#authPw").value = ""; $("#authPw2").value = "";
+    await loadProjects();
+    initChatHistory();
+  }catch(e){
+    authSetErr(e.message || "เกิดข้อผิดพลาด");
+    if(authState.setup){ /* ยังตั้งไม่สำเร็จ — ยังอยู่ที่ฟอร์มตั้งรหัส */ }
+  }finally{
+    btn.disabled = false;
+  }
+}
+/* ---------- Touch ID (biometric) ---------- */
+let _tidCtrl = null;   // AbortController — ยกเลิกการรอสแกนนิ้ว
+let _tidScanning = false;
+async function _authTidProbe(){
+  // อัปเดตสถานะ Touch ID → แสดง/ซ่อนปุ่มใน lock screen (server cache 60s)
+  let st = null;
+  try{ st = await api("/api/auth/biometric-status"); }catch(e){ st = null; }
+  const show = !!(st && st.capable && st.enrolled && st.enabled && !authState.setup);
+  const wrap = $("#authTidWrap");
+  if(wrap) wrap.style.display = show ? "" : "none";
+  authState.biom = { capable: !!(st && st.capable), enrolled: !!(st && st.enrolled) };
+  return st;
+}
+async function _authTidLogin(){
+  const btn = $("#authTid");
+  if(_tidScanning){
+    if(_tidCtrl) _tidCtrl.abort();   // คลิกครั้งที่ 2 = ยกเลิกการรอสแกน
+    return;
+  }
+  _tidScanning = true;
+  authSetErr("");
+  btn.disabled = true;
+  btn.classList.add("scanning");
+  btn.textContent = "👆 กำลังรอสแกนนิ้ว… (คลิกเพื่อยกเลิก)";
+  _tidCtrl = new AbortController();
+  try{
+    await api("/api/auth/biometric-login", { method: "POST", signal: _tidCtrl.signal });
+    authState.enabled = true; authState.authenticated = true;
+    $("#authPw").value = "";
+    _authLockEl().classList.add("hide");
+    await loadProjects();
+    initChatHistory();
+    toast("เข้าระบบด้วย Touch ID แล้ว");
+  }catch(e){
+    const cancelled = !!(e && (e.name === "AbortError" || /abort/i.test(e.message || "")));
+    authSetErr(cancelled ? "ยกเลิกการสแกนแล้ว" : (e.message || "Touch ID ล้มเหลว"));
+  }finally{
+    _tidScanning = false;
+    _tidCtrl = null;
+    btn.disabled = false;
+    btn.classList.remove("scanning");
+    btn.textContent = "👆 เข้าระบบด้วย Touch ID";
+    _authTidProbe();
+  }
+}
+async function authInit(){
+  let st = null;
+  try{ st = await api("/api/auth/status"); }catch(e){ st = { enabled: false }; }
+  authState = Object.assign(authState, st || {});
+  if(!authState.enabled){
+    // ยังไม่เคยตั้งรหัสผ่าน → ให้ตั้งครั้งแรก (lock screen, ไม่มีปุ่มข้าม)
+    authState.setup = true;
+    $("#authTitle").textContent = "ตั้งรหัสผ่านครั้งแรก";
+    $("#authSub").textContent = "SearchBook ยังไม่มีรหัสผ่าน — ตั้งรหัสเพื่อล็อกหน้าจอก่อนใช้งาน (อย่างน้อย 4 ตัวอักษร)";
+    $("#authPw2Field").style.display = "";
+    $("#authSubmit").textContent = "ตั้งรหัสผ่าน";
+    $("#authLock").classList.remove("hide");
+    $("#authPw").focus();
+  }else if(!authState.authenticated){
+    // ตั้งไว้แล้ว แต่ยังไม่ได้ login (cookie หมด/restart server)
+    authState.setup = false;
+    _authLockEl().classList.remove("hide");
+    $("#authPw").focus();
+  }else{
+    _authLockEl().classList.add("hide");
+  }
+  $("#authPw").addEventListener("keydown", e => { if(e.key === "Enter") _authSubmit(); });
+  $("#authPw2").addEventListener("keydown", e => { if(e.key === "Enter") _authSubmit(); });
+  $("#authSubmit").onclick = _authSubmit;
+  $("#authTid").onclick = _authTidLogin;
+  _authTidProbe();
+  AUTH_READY = Promise.resolve();
+}
+
+/* 🔒 topbar menu — ตั้ง/เปลี่ยนรหัส, API token, ออกจากระบบ */
+function _authMenuEl(){ return $("#authMenu"); }
+function _authCloseMenu(){ _authMenuEl().classList.remove("show"); }
+async function _authOpenMenu(){
+  const menu = _authMenuEl();
+  if(menu.classList.contains("show")){ _authCloseMenu(); return; }
+  await _authTidProbe();
+  const btn = $("#authBtn");
+  const r = btn.getBoundingClientRect();
+  menu.style.top = (r.bottom + 8) + "px";
+  menu.style.right = Math.max(8, window.innerWidth - r.right) + "px";
+  let html = '<div class="menu-note">🔐 ล็อกหน้าจอ SearchBook</div>';
+  if(!authState.enabled){
+    html += '<button data-am="setup">🔑 ตั้งรหัสผ่าน</button>';
+  }else{
+    html += '<button data-am="change">🔑 เปลี่ยนรหัสผ่าน</button>';
+    html += '<button data-am="token">🔁 สร้าง API token ใหม่ (cron)</button>';
+    if(authState.biom && authState.biom.capable){
+      if(authState.biom.enrolled){
+        html += '<button data-am="biom-off">👆 ปิด Touch ID</button>';
+      }else{
+        html += '<button data-am="biom-on">👆 เพิ่ม Touch ID</button>';
+      }
+    }
+    html += '<div class="menu-sep"></div>';
+    html += '<button data-am="logout">🚪 ออกจากระบบ</button>';
+  }
+  menu.innerHTML = html;
+  menu.querySelectorAll("button[data-am]").forEach(b => b.onclick = async () => {
+    _authCloseMenu();
+    const act = b.dataset.am;
+    if(act === "setup"){
+      authState.setup = true;
+      $("#authTitle").textContent = "ตั้งรหัสผ่าน";
+      $("#authSub").textContent = "ตั้งรหัสเพื่อล็อกหน้าจอ SearchBook (อย่างน้อย 4 ตัวอักษร)";
+      $("#authPw2Field").style.display = "";
+      $("#authSubmit").textContent = "ตั้งรหัสผ่าน";
+      $("#authErr").textContent = "";
+      $("#authLock").classList.remove("hide");
+      $("#authPw").focus();
+    }else if(act === "change"){
+      ["cpOld","cpNew","cpNew2"].forEach(id => { const el = $("#"+id); el.value = ""; });
+      $("#errChangePw").textContent = "";
+      openModal("#ovChangePw"); $("#cpOld").focus();
+    }else if(act === "token"){
+      try{
+        const d = await api("/api/auth/api-token", { method: "POST" });
+        toast("สร้าง API token ใหม่แล้ว — เขียนลง .env อัตโนมัติ (cron ใช้ได้ทันที)");
+        if(d && d.api_token && window.confirm("ต้องการคัดลอก API token ใหม่? (ใช้กับสคริปต์ภายนอกผ่าน header X-SearchBook-Token)")){
+          try{ await navigator.clipboard.writeText(d.api_token); toast("คัดลอกแล้ว"); }
+          catch(e){ toast("คัดลอกไม่สำเร็จ: " + e.message, true); }
+        }
+      }catch(e){ toast("สร้าง token ไม่สำเร็จ: " + e.message, true); }
+    }else if(act === "biom-on"){
+      try{
+        await api("/api/auth/biometric-enroll", { method: "POST" });
+        authState.biom = Object.assign({}, authState.biom, { enrolled: true });
+        toast("เปิดใช้ Touch ID แล้ว — ใช้สแกนนิ้วเข้าระบบได้เลย");
+      }catch(e){ toast("เปิด Touch ID ไม่สำเร็จ: " + e.message, true); }
+    }else if(act === "biom-off"){
+      if(!window.confirm("ปิด Touch ID? (ต้องใส่รหัสผ่านเข้าระบบเหมือนเดิม — private key จะถูกลบ)")) return;
+      try{
+        await api("/api/auth/biometric-disenroll", { method: "POST" });
+        authState.biom = Object.assign({}, authState.biom, { enrolled: false });
+        toast("ปิด Touch ID แล้ว");
+      }catch(e){ toast("ปิด Touch ID ไม่สำเร็จ: " + e.message, true); }
+    }else if(act === "logout"){
+      try{ await api("/api/auth/logout", { method: "POST" }); }catch(e){}
+      authState.enabled = true; authState.authenticated = false;
+      $("#authPw").value = ""; authSetErr("");
+      _authLockEl().classList.remove("hide");
+      $("#authPw").focus();
+      _authTidProbe();
+    }
+  });
+  menu.classList.add("show");
+}
+document.addEventListener("click", e => {
+  const menu = _authMenuEl();
+  if(menu.classList.contains("show") && !menu.contains(e.target) && e.target !== $("#authBtn") && !$("#authBtn").contains(e.target)) _authCloseMenu();
+});
+document.addEventListener("keydown", e => { if(e.key === "Escape") _authCloseMenu(); });
+
+/* modal เปลี่ยนรหัสผ่าน */
+async function _changePwSubmit(){
+  const oldP = $("#cpOld").value, newP = $("#cpNew").value, newP2 = $("#cpNew2").value;
+  const err = $("#errChangePw");
+  err.textContent = "";
+  if(newP.length < 4){ err.textContent = "รหัสใหม่สั้นเกินไป (อย่างน้อย 4 ตัวอักษร)"; return; }
+  if(newP !== newP2){ err.textContent = "รหัสยืนยันไม่ตรงกับรหัสใหม่"; return; }
+  const btn = $("#cpSubmit"); btn.disabled = true;
+  try{
+    await api("/api/auth/change", { method: "POST", body: { old_password: oldP, new_password: newP, new_password2: newP2 } });
+    closeModals();
+    // server revoke ทุก session + ล้าง cookie แล้ว → กลับ lock screen
+    authState.enabled = true; authState.authenticated = false; authState.setup = false;
+    $("#authPw").value = ""; authSetErr("เปลี่ยนรหัสผ่านแล้ว — กรุณาเข้าระบบอีกครั้ง");
+    $("#authTitle").textContent = "เข้าสู่ระบบ SearchBook";
+    $("#authSub").textContent = "กรุณาใส่รหัสผ่านเพื่อใช้งาน";
+    $("#authPw2Field").style.display = "none";
+    $("#authSubmit").textContent = "เข้าสู่ระบบ";
+    _authLockEl().classList.remove("hide");
+    $("#authPw").focus();
+    toast("เปลี่ยนรหัสผ่านแล้ว");
+  }catch(e){
+    err.textContent = e.message || "เปลี่ยนรหัสไม่สำเร็จ";
+  }finally{
+    btn.disabled = false;
+  }
+}
+
 /* ---------- init ---------- */
 (async ()=>{
-  await loadProjects();
+  await authInit();
+  if(authState.authenticated){
+    await loadProjects();
+  }
 })();
 
 </script>

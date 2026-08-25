@@ -504,5 +504,303 @@ class SearchBookEncryptionTest(unittest.TestCase):
         self.assertFalse(data.startswith(_cs.MAGIC))
 
 
+# ================= Auth + Touch ID (biometric) tests =================
+# Password auth + Touch ID login endpoints. Uses a FAKE touchid_helper (a small
+# Python script speaking the exact same protocol as the real Swift helper —
+# ECDSA P-256, "OK <raw64hex>" / exit 0, "reject" → exit 5) so the suite is
+# hermetic and NEVER spawns a real Touch ID prompt. Real data/ is never touched.
+#
+# The fake signs with cryptography and emits RAW 64-byte r||s (matching Swift
+# CryptoKit rawRepresentation), exercising the exact same DER-encoding path in
+# server._biom_verify_signature that the production Swift helper hits.
+
+FAKE_TID_HELPER = '''#!/usr/bin/env python3
+import os, sys
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode == "probe":
+        print("CAPABLE")
+        return 0
+    if mode == "verify":
+        if os.environ.get("FAKE_TID_REJECT"):
+            print("user cancelled", file=sys.stderr)
+            return 5
+        chal = sys.argv[2]
+        key_path = sys.argv[3]
+        with open(key_path, "rb") as f:
+            priv = serialization.load_der_private_key(f.read(), password=None)
+        der = priv.sign(bytes.fromhex(chal), ec.ECDSA(hashes.SHA256()))
+        r, s = decode_dss_signature(der)
+        raw = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+        print("OK " + raw.hex())
+        return 0
+    return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+class SearchBookAuthTest(unittest.TestCase):
+    PW = "correct-horse-battery"
+    PW2 = "new-password-999"
+
+    def setUp(self):
+        self.sandbox = Path(tempfile.mkdtemp(prefix="searchbook-auth-test-"))
+        self.projs = self.sandbox / "projects"
+        self.projs.mkdir(parents=True)
+        self.saved = {k: getattr(server, k) for k in (
+            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
+            "AUTH_JSON", "BIOM_KEY", "ENV_PATH", "_BIOM_CAPABLE_CACHE")}
+        server.DATA = self.sandbox
+        server.PROJECTS_DIR = self.projs
+        server.PROJECTS_JSON = self.sandbox / "projects.json"
+        server.ACTIVE_JSON = self.sandbox / "active.json"
+        server.BACKUP_DIR = self.sandbox / "backups"
+        server.AUTH_JSON = self.sandbox / "auth.json"
+        server.BIOM_KEY = self.sandbox / "biometric.key"
+        server.ENV_PATH = self.sandbox / ".env"
+        server._BIOM_CAPABLE_CACHE = [None, 0.0]
+
+        # fake hermetic Touch ID helper (shebang → the venv python running the
+        # tests, so `cryptography` resolves)
+        fake_src = FAKE_TID_HELPER.replace("#!/usr/bin/env python3",
+                                           "#!" + sys.executable, 1)
+        self.helper = self.sandbox / "fake_touchid_helper"
+        self.helper.write_text(fake_src, encoding="utf-8")
+        self.helper.chmod(self.helper.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        self.saved_helper_env = os.environ.get("SEARCHBOOK_TID_HELPER")
+        os.environ["SEARCHBOOK_TID_HELPER"] = str(self.helper)
+
+        server._SESSIONS.revoke_all()
+
+        # seed 1 project
+        root = self.projs / "a1"
+        for sub in ("text", "chunks", "images", "audio", "video", "jobs", "other"):
+            (root / sub).mkdir(parents=True)
+        (root / "sources.json").write_text("[]", encoding="utf-8")
+        (root / "notes.json").write_text("[]", encoding="utf-8")
+        server.PROJECTS_JSON.write_text(json.dumps([
+            {"id": "a1", "name": "P A", "created_at": 1}], ensure_ascii=False), encoding="utf-8")
+        server.ACTIVE_JSON.write_text(json.dumps({"pid": "a1"}), encoding="utf-8")
+
+        self.c = server.app.test_client()
+
+        # isolate encryption (not the focus of these tests)
+        import crypto_store as _csx
+        self.saved_enc_key = _csx.get_key()
+        _csx.set_key(None)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(server, k, v)
+        if self.saved_helper_env is None:
+            os.environ.pop("SEARCHBOOK_TID_HELPER", None)
+        else:
+            os.environ["SEARCHBOOK_TID_HELPER"] = self.saved_helper_env
+        os.environ.pop("FAKE_TID_REJECT", None)
+        import crypto_store as _csy
+        _csy.set_key(getattr(self, "saved_enc_key", None))
+        shutil.rmtree(self.sandbox, ignore_errors=True)
+
+    # ---------- helpers ----------
+    def _setup_pw(self, pw=None):
+        pw = pw or self.PW
+        r = self.c.post("/api/auth/setup", json={"password": pw, "password2": pw})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        return r.get_json()
+
+    def _login(self, pw=None, client=None):
+        cl = client or self.c
+        r = cl.post("/api/auth/login", json={"password": pw or self.PW})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        return r
+
+    def _auth_doc(self):
+        return json.loads(server.AUTH_JSON.read_text(encoding="utf-8"))
+
+    # ---------- initial / open state ----------
+    def test_status_initially_open(self):
+        d = self.c.get("/api/auth/status").get_json()
+        self.assertFalse(d["enabled"])
+        # open mode → /api/projects works with no credentials
+        self.assertEqual(self.c.get("/api/projects").status_code, 200)
+
+    # ---------- setup ----------
+    def test_setup_stores_hash_not_plaintext(self):
+        r = self._setup_pw()
+        self.assertTrue(r.get("api_token"))
+        doc = self._auth_doc()
+        blob = server.AUTH_JSON.read_text(encoding="utf-8")
+        self.assertNotIn(self.PW, blob, "password must never be stored in plaintext")
+        self.assertEqual(doc["algo"], "pbkdf2_sha256")
+        self.assertGreater(doc["iterations"], 100000)
+        # token synced to sandbox .env for cron
+        env = (self.sandbox / ".env").read_text(encoding="utf-8")
+        self.assertIn("SEARCHBOOK_API_TOKEN=" + doc["api_token"], env)
+
+    def test_setup_validation(self):
+        self.assertEqual(self.c.post("/api/auth/setup",
+                                     json={"password": "ab", "password2": "ab"}).status_code, 400)
+        self.assertEqual(self.c.post("/api/auth/setup",
+                                     json={"password": self.PW, "password2": "different"}).status_code, 400)
+
+    def test_setup_twice_refused(self):
+        self._setup_pw()
+        self.assertEqual(self.c.post("/api/auth/setup",
+                                     json={"password": self.PW2, "password2": self.PW2}).status_code, 409)
+
+    # ---------- gate ----------
+    def test_gate_blocks_after_setup(self):
+        self._setup_pw()
+        fresh = server.app.test_client()  # no cookie
+        r = fresh.get("/api/projects")
+        self.assertEqual(r.status_code, 401)
+        self.assertTrue(r.get_json().get("auth_required"))
+        # public auth paths stay open
+        self.assertEqual(fresh.get("/api/auth/status").status_code, 200)
+        self.assertEqual(fresh.get("/api/auth/biometric-status").status_code, 200)
+
+    def test_login_wrong_password_401(self):
+        self._setup_pw()
+        self.assertEqual(self.c.post("/api/auth/login",
+                                     json={"password": "wrong-pw"}).status_code, 401)
+
+    def test_login_correct_sets_session(self):
+        self._setup_pw()
+        self._login()
+        self.assertEqual(self.c.get("/api/projects").status_code, 200)
+
+    def test_logout_revokes_session(self):
+        self._setup_pw()
+        self._login()
+        self.assertEqual(self.c.post("/api/auth/logout").status_code, 200)
+        # same client: cookie cleared → gate blocks again
+        self.assertEqual(self.c.get("/api/projects").status_code, 401)
+
+    # ---------- api token ----------
+    def test_api_token_bypasses_gate(self):
+        d = self._setup_pw()
+        tok = d["api_token"]
+        fresh = server.app.test_client()
+        r = fresh.get("/api/projects", headers={"X-SearchBook-Token": tok})
+        self.assertEqual(r.status_code, 200)
+        bad = fresh.get("/api/projects", headers={"X-SearchBook-Token": "deadbeef"})
+        self.assertEqual(bad.status_code, 401)
+
+    # ---------- change password ----------
+    def test_change_password_revokes_all(self):
+        d = self._setup_pw()
+        old_tok = d["api_token"]
+        self._login()
+        # wrong old password
+        self.assertEqual(self.c.post("/api/auth/change", json={
+            "old_password": "nope", "new_password": self.PW2, "new_password2": self.PW2}).status_code, 400)
+        # correct
+        r = self.c.post("/api/auth/change", json={
+            "old_password": self.PW, "new_password": self.PW2, "new_password2": self.PW2})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json().get("relogin"))
+        # old session cookie now invalid
+        self.assertEqual(self.c.get("/api/projects").status_code, 401)
+        # old api token dead, new token works
+        fresh = server.app.test_client()
+        self.assertEqual(fresh.get("/api/projects",
+                                   headers={"X-SearchBook-Token": old_tok}).status_code, 401)
+        new_tok = self._auth_doc()["api_token"]
+        self.assertNotEqual(new_tok, old_tok)
+        self.assertEqual(fresh.get("/api/projects",
+                                   headers={"X-SearchBook-Token": new_tok}).status_code, 200)
+        # relogin with the new password
+        self._login(pw=self.PW2, client=fresh)
+        self.assertEqual(fresh.get("/api/projects").status_code, 200)
+
+
+class SearchBookBiometricTest(SearchBookAuthTest):
+    """Touch ID endpoints — reuses the auth sandbox + fake helper."""
+
+    def _enroll(self):
+        r = self.c.post("/api/auth/biometric-enroll")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        return r.get_json()
+
+    # ---------- status ----------
+    def test_status_initial(self):
+        d = self.c.get("/api/auth/biometric-status").get_json()
+        self.assertFalse(d["enabled"])
+        self.assertFalse(d["enrolled"])
+        self.assertTrue(d["capable"], "fake helper must report CAPABLE")
+
+    # ---------- enroll ----------
+    def test_enroll_requires_password(self):
+        # no password set at all → 400
+        self.assertEqual(self.c.post("/api/auth/biometric-enroll").status_code, 400)
+
+    def test_enroll_requires_login(self):
+        self._setup_pw()
+        fresh = server.app.test_client()  # logged out
+        self.assertEqual(fresh.post("/api/auth/biometric-enroll").status_code, 401)
+
+    def test_enroll_creates_keypair(self):
+        self._setup_pw()
+        self._login()
+        self._enroll()
+        self.assertTrue(server.BIOM_KEY.exists())
+        self.assertEqual(stat.S_IMODE(server.BIOM_KEY.stat().st_mode), 0o600,
+                         "private key file must be 0600")
+        doc = self._auth_doc()
+        self.assertTrue(doc.get("biom_pub"))
+        d = self.c.get("/api/auth/biometric-status").get_json()
+        self.assertTrue(d["enrolled"])
+
+    # ---------- login ----------
+    def test_login_not_enrolled(self):
+        self._setup_pw()
+        self.assertEqual(self.c.post("/api/auth/biometric-login").status_code, 400)
+
+    def test_login_success_sets_session(self):
+        self._setup_pw()
+        self._login()
+        self._enroll()
+        # fresh client (logged out) signs in via Touch ID
+        fresh = server.app.test_client()
+        r = fresh.post("/api/auth/biometric-login")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertTrue(r.get_json().get("ok"))
+        # now authorized
+        self.assertEqual(fresh.get("/api/projects").status_code, 200)
+
+    def test_login_rejected_scan(self):
+        self._setup_pw()
+        self._login()
+        self._enroll()
+        os.environ["FAKE_TID_REJECT"] = "1"
+        try:
+            fresh = server.app.test_client()
+            r = fresh.post("/api/auth/biometric-login")
+            self.assertEqual(r.status_code, 401)
+            self.assertEqual(r.get_json().get("code"), 5)
+        finally:
+            os.environ.pop("FAKE_TID_REJECT", None)
+
+    # ---------- disenroll ----------
+    def test_disenroll_removes_key(self):
+        self._setup_pw()
+        self._login()
+        self._enroll()
+        self.assertTrue(server.BIOM_KEY.exists())
+        r = self.c.post("/api/auth/biometric-disenroll")
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(server.BIOM_KEY.exists())
+        self.assertFalse(self._auth_doc().get("biom_pub"))
+        self.assertFalse(self.c.get("/api/auth/biometric-status").get_json()["enrolled"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

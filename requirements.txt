@@ -1,51 +1,38 @@
-# Currently used dependencies
-# ML libs
-transformers>=4.48.0
-scipy>=1.10.0
-numpy>=1.24.0
-torch>=2.4.0
+# SearchBook — Python dependencies
+# Install: .venv/bin/pip install -r requirements.txt
+# Runtime:  .venv/bin/python3 server.py
+#
+# Core (server.py top-level imports)
+Flask==3.1.3
+requests==2.32.5
+beautifulsoup4==4.15.0
+lxml==6.1.2
 
-# audio libs
-suno-bark>=0.1.5
+# Document extraction (optional imports — app degrades gracefully if missing)
+PyMuPDF==1.26.5          # PDF  (import fitz)
+python-docx==1.2.0       # DOCX (import docx)
+openpyxl==3.1.5          # XLSX (import openpyxl)
+pypdf==6.16.1            # PDF fallback
+python-pptx==1.0.2       # PPTX
+xlsxwriter==3.2.9        # XLSX write
 
-# utils
-tqdm>=4.67.1
-python-dotenv>=0.19.0
-requests>=2.32.3
-httpx>=0.28.1
-PyPDF2>=3.0.0
-accelerate>=0.26.0
-bitsandbytes>=0.42.0
+# Image / media
+pillow==11.3.0
 
-# LLMs and chains
-openai>=1.59.8
-llamaapi>=0.1.36
-llama-parse>=0.5.19
-# langchain>=0.3.14
-# langchain-community>=0.0.10 # DDoS CVE
-# langchain-huggingface>=0.1.2
+# Thai NLP (word segmentation / normalization)
+pythainlp==5.3.7
 
-# API and serving
-fastapi>=0.115.6
-pydantic>=2.10.5
-uvicorn>=0.34.0
-python-multipart>=0.0.20
-aiohttp>=3.11.11
-backoff>=2.2.1
+# ASR (local Whisper — faster-whisper + PyAV)
+faster-whisper==1.2.1
+av==15.1.0
+ctranslate2==4.8.1
 
-# Additional utils
-ipython>=8.31.0
-optimum>=1.23.3
-pydub>=0.25.1
-python-ffmpeg>=2.0.12
+# YouTube transcript
+youtube-transcript-api==1.2.4
 
-# New dependency
-aiofiles>=23.2.1
-beautifulsoup4>=4.12.2
+# Config / misc
+PyYAML==6.0.3
 
-
-# Cerebras dependencies
-cerebras_cloud_sdk>=1.16.0
-groq>=0.18.0
-#cerebras_pytorch>=2.4.0
-optillm>=0.1.4
+# NOTE: edge-tts is installed in the venv but NO LONGER used by the app.
+# TTS now runs fully offline via macOS `say` + ffmpeg (no internet required).
+# `say` and `ffmpeg` are system tools, not Python packages.

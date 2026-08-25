@@ -117,3 +117,12 @@ backend/musicgen.py
 # cache files
 __pycache__
 *.pyc
+
+# SearchBook app — user data & local-only artifacts (never commit)
+.venv/
+data/
+BU/
+.env.*
+*.bak*
+server.py.bak*
+static/*.bak*
