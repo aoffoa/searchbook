@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""SearchBook API unit tests — stdlib unittest only (no pytest).
+
+Runs against an isolated sandbox data dir (module globals are monkeypatched)
+so real user data under data/ is NEVER touched.
+
+Run:  .venv/bin/python3 tests/test_api.py -v
+"""
+import io
+import json
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import server  # noqa: E402
+
+FAKE_LMS = """#!/bin/sh
+if [ "$1" = "ps" ]; then
+  echo '[{"modelKey":"qwen/test-7b","status":"idle","vision":true},{"modelKey":"no-status-model"}]'
+  exit 0
+fi
+if [ "$1" = "server" ]; then
+  echo "fake server start ok"
+  exit 0
+fi
+exit 0
+"""
+
+
+class SearchBookAPITest(unittest.TestCase):
+    def setUp(self):
+        # sandbox data dir — redirect all module globals
+        self.sandbox = Path(tempfile.mkdtemp(prefix="searchbook-test-"))
+        self.projs = self.sandbox / "projects"
+        self.projs.mkdir(parents=True)
+
+        self.saved = {k: getattr(server, k) for k in (
+            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR")}
+        server.DATA = self.sandbox
+        server.PROJECTS_DIR = self.projs
+        server.PROJECTS_JSON = self.sandbox / "projects.json"
+        server.ACTIVE_JSON = self.sandbox / "active.json"
+        server.BACKUP_DIR = self.sandbox / "backups"
+
+        # isolate encryption: tests seed/verify plaintext JSON ตรง ๆ
+        # → pin key=None (degrade mode) — restore ใน tearDown
+        import crypto_store
+        self.saved_enc_key = crypto_store.get_key()
+        crypto_store.set_key(None)
+
+        # seed 2 projects
+        for pid, name in (("sb-a", "โปรเจคทดสอบ A"), ("sb-b", "โปรเจคทดสอบ B")):
+            root = self.projs / pid
+            for sub in ("text", "chunks", "images", "audio", "video", "jobs", "other"):
+                (root / sub).mkdir(parents=True)
+            (root / "sources.json").write_text("[]", encoding="utf-8")
+            (root / "notes.json").write_text("[]", encoding="utf-8")
+        server.PROJECTS_JSON.write_text(json.dumps([
+            {"id": "sb-a", "name": "โปรเจคทดสอบ A", "created_at": 1},
+            {"id": "sb-b", "name": "โปรเจคทดสอบ B", "created_at": 2},
+        ], ensure_ascii=False), encoding="utf-8")
+        server.ACTIVE_JSON.write_text(json.dumps({"pid": "sb-a"}), encoding="utf-8")
+
+        self.c = server.app.test_client()
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(server, k, v)
+        import crypto_store
+        crypto_store.set_key(getattr(self, "saved_enc_key", None))
+        shutil.rmtree(self.sandbox, ignore_errors=True)
+
+    # ---------- helpers ----------
+    def seed_chat(self, pid="sb-a"):
+        (self.projs / pid / "chat.json").write_text(json.dumps([
+            {"role": "user", "content": "สวัสดี", "ts": 1750000000000},
+            {"role": "assistant", "content": "ตอบกลับ", "cites": ["s1", "s2"], "ts": 1750000001000},
+        ], ensure_ascii=False), encoding="utf-8")
+
+    # ---------- projects ----------
+    def test_projects_list(self):
+        r = self.c.get("/api/projects")
+        self.assertEqual(r.status_code, 200)
+        ps = {p["id"]: p for p in r.get_json()["projects"]}
+        self.assertIn("sb-a", ps)
+        self.assertTrue(ps["sb-a"]["active"])
+        self.assertFalse(ps["sb-b"]["active"])
+
+    def test_project_create_activates_and_makes_dirs(self):
+        r = self.c.post("/api/projects", json={"name": "ใหม่"})
+        self.assertEqual(r.status_code, 200)
+        pid = r.get_json()["project"]["id"]
+        self.assertTrue((self.projs / pid / "text").is_dir())
+        self.assertTrue((self.projs / pid / "sources.json").exists())
+        self.assertEqual(json.loads(server.ACTIVE_JSON.read_text())["pid"], pid)
+        lst = self.c.get("/api/projects").get_json()["projects"]
+        self.assertEqual(len(lst), 3)
+
+    def test_project_activate(self):
+        r = self.c.post("/api/projects/activate", json={"id": "sb-b"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["active"], "sb-b")
+        r = self.c.post("/api/projects/activate", json={"id": "nope"})
+        self.assertEqual(r.status_code, 404)
+
+    def test_project_rename(self):
+        r = self.c.put("/api/projects/sb-b", json={"name": "ชื่อใหม่"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["project"]["name"], "ชื่อใหม่")
+        self.assertEqual(self.c.put("/api/projects/sb-b", json={"name": "  "}).status_code, 400)
+
+    def test_project_delete(self):
+        r = self.c.delete("/api/projects/sb-b")
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse((self.projs / "sb-b").exists())
+        self.assertEqual(r.get_json()["active"], "sb-a")
+        # deleting the last remaining project must be refused
+        self.assertEqual(self.c.delete("/api/projects/sb-a").status_code, 400)
+
+    def test_project_export_zip(self):
+        self.seed_chat()
+        (self.projs / "sb-a" / "chunks" / "x.json").write_text("[]", encoding="utf-8")
+        (self.projs / "sb-a" / "jobs" / "y.json").write_text("{}", encoding="utf-8")
+        r = self.c.get("/api/projects/sb-a/export")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["Content-Type"], "application/zip")
+        z = zipfile.ZipFile(io.BytesIO(r.data))
+        names = set(z.namelist())
+        self.assertIn("chat.json", names)
+        self.assertIn("notes.json", names)
+        self.assertIn("sources.json", names)
+        self.assertNotIn("chunks/x.json", names)
+        self.assertNotIn("jobs/y.json", names)
+        # zip content must contain the chat
+        self.assertIn("สวัสดี", z.read("chat.json").decode("utf-8"))
+        # unknown project
+        self.assertEqual(self.c.get("/api/projects/zzz/export").status_code, 404)
+
+    # ---------- chat history / export ----------
+    def test_chat_history_roundtrip(self):
+        r = self.c.post("/api/chat/history", json={"messages": [
+            {"role": "user", "content": "ถาม"},
+            {"role": "assistant", "content": "ตอบ", "cites": ["a", "b"]},
+            {"role": "hacker", "content": "ต้องถูกบังคับเป็น user"},
+            {"no_role": True},
+        ]})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["count"], 4)
+        msgs = self.c.get("/api/chat/history").get_json()["messages"]
+        self.assertEqual(msgs[0], {"role": "user", "content": "ถาม"})
+        self.assertEqual(msgs[1]["cites"], ["a", "b"])
+        self.assertEqual(msgs[2]["role"], "user")
+        # invalid body
+        self.assertEqual(self.c.post("/api/chat/history", json={"messages": "nope"}).status_code, 400)
+        # clear
+        self.assertEqual(self.c.delete("/api/chat/history").status_code, 200)
+        self.assertEqual(self.c.get("/api/chat/history").get_json()["messages"], [])
+
+    def test_chat_history_ts_roundtrip(self):
+        # ts (epoch ms) ต้องรอดจากการ save → read (ระบบ search ตามวันที่พึ่งฟิลด์นี้)
+        r = self.c.post("/api/chat/history", json={"messages": [
+            {"role": "user", "content": "ถาม", "ts": 1750000000123},
+            {"role": "assistant", "content": "ตอบ", "ts": 1750000000456, "cites": []},
+            {"role": "user", "content": "เก่าไม่มี ts"},
+            {"role": "user", "content": "ts เก๊อ", "ts": "not-a-number"},
+        ]})
+        self.assertEqual(r.status_code, 200)
+        msgs = self.c.get("/api/chat/history").get_json()["messages"]
+        self.assertEqual(msgs[0]["ts"], 1750000000123)
+        self.assertEqual(msgs[1]["ts"], 1750000000456)
+        self.assertNotIn("ts", msgs[2])          # ไม่มี ts → ไม่เพิ่ม
+        self.assertNotIn("ts", msgs[3])          # ts ไม่เป็นตัวเลข → โดน drop
+        # ts ในไฟล์ chat.json ตรงกัน
+        ondisk = json.loads((self.projs / "sb-a" / "chat.json").read_text(encoding="utf-8"))
+        self.assertEqual(ondisk[0]["ts"], 1750000000123)
+
+    def test_chat_history_pinned_id_roundtrip(self):
+        # pinned (bool) + id (stable key สำหรับปักหมุด) ต้องรอด save → read
+        r = self.c.post("/api/chat/history", json={"messages": [
+            {"role": "user", "content": "ถาม", "id": "mabc123"},
+            {"role": "assistant", "content": "ตอบสำคัญ", "pinned": True, "id": "mdef456", "ts": 1750000002000},
+            {"role": "assistant", "content": "ตอบธรรมดา", "pinned": False, "id": "mghi789"},
+            {"role": "assistant", "content": "pinned เก๊อ", "pinned": "yes"},
+            {"role": "assistant", "content": "id เก๊อ", "id": 12345},
+        ]})
+        self.assertEqual(r.status_code, 200)
+        msgs = self.c.get("/api/chat/history").get_json()["messages"]
+        self.assertEqual(msgs[0]["id"], "mabc123")
+        self.assertIs(msgs[1]["pinned"], True)
+        self.assertEqual(msgs[1]["id"], "mdef456")
+        self.assertNotIn("pinned", msgs[2])        # pinned=False → ไม่เก็บ (default คือไม่ติดดาว)
+        self.assertNotIn("pinned", msgs[3])        # pinned ไม่ใช่ bool → drop
+        self.assertNotIn("id", msgs[4])            # id ไม่ใช่ string → drop
+        # id ในไฟล์ chat.json ตรงกัน
+        ondisk = json.loads((self.projs / "sb-a" / "chat.json").read_text(encoding="utf-8"))
+        self.assertTrue(ondisk[1]["pinned"])
+        self.assertEqual(ondisk[1]["id"], "mdef456")
+
+    def test_chat_export_pinned_section(self):
+        # คำตอบที่ติดดาวต้องถูกแยกไว้ส่วนต้นไฟล์ export (md + txt)
+        (self.projs / "sb-a" / "chat.json").write_text(json.dumps([
+            {"role": "user", "content": "ถาม", "ts": 1750000000000},
+            {"role": "assistant", "content": "ตอบสำคัญ", "pinned": True, "id": "m1", "ts": 1750000001000},
+            {"role": "assistant", "content": "ตอบธรรมดา", "ts": 1750000002000},
+        ], ensure_ascii=False), encoding="utf-8")
+        md = self.c.get("/api/chat/export").get_data(as_text=True)
+        self.assertIn("⭐ คำตอบสำคัญ (1)", md)
+        self.assertIn("ตอบสำคัญ", md)
+        # ส่วนสำคัญต้องมาก่อนส่วนบทสนทนาทั้งหมด
+        self.assertLess(md.index("⭐ คำตอบสำคัญ"), md.index("บทสนทนาทั้งหมด"))
+        txt = self.c.get("/api/chat/export?format=txt").get_data(as_text=True)
+        self.assertIn("⭐ คำตอบสำคัญ (1)", txt)
+        # chat ไม่มี pinned → ไม่มีส่วนสำคัญ (แต่ยัง export ได้)
+        (self.projs / "sb-a" / "chat.json").write_text(json.dumps([
+            {"role": "user", "content": "ถาม"},
+        ], ensure_ascii=False), encoding="utf-8")
+        md2 = self.c.get("/api/chat/export").get_data(as_text=True)
+        self.assertNotIn("คำตอบสำคัญ", md2)
+
+    def test_projects_list_n_pinned(self):
+        # list โปรเจคต้องมี n_pinned (badge ⭐N ใน UI)
+        (self.projs / "sb-a" / "chat.json").write_text(json.dumps([
+            {"role": "assistant", "content": "สำคัญ 1", "pinned": True},
+            {"role": "assistant", "content": "สำคัญ 2", "pinned": True},
+            {"role": "assistant", "content": "ธรรมดา"},
+        ], ensure_ascii=False), encoding="utf-8")
+        ps = self.c.get("/api/projects").get_json()["projects"]
+        a = next(p for p in ps if p["id"] == "sb-a")
+        b = next(p for p in ps if p["id"] == "sb-b")
+        self.assertEqual(a["n_pinned"], 2)
+        self.assertEqual(b["n_pinned"], 0)
+
+    def test_chat_export_md(self):
+        self.seed_chat()
+        r = self.c.get("/api/chat/export")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.headers["Content-Type"].startswith("text/markdown"))
+        body = r.get_data(as_text=True)
+        self.assertIn("โปรเจคทดสอบ A", body)
+        self.assertIn("## 🤖 AI", body)
+        self.assertIn("[s1], [s2]", body)
+        # ts → แสดงเวลาใน header (คำนวณแบบเดียวกับ server เพื่อให้ผ่านทุก timezone)
+        import time as _t
+        when = _t.strftime("%d/%m/%Y %H:%M", _t.localtime(1750000000000 / 1000.0))
+        self.assertIn("· " + when, body)
+        self.assertIn('filename="searchbook-', r.headers["Content-Disposition"])
+
+    def test_chat_export_txt_and_errors(self):
+        self.seed_chat()
+        r = self.c.get("/api/chat/export?format=txt")
+        self.assertTrue(r.headers["Content-Type"].startswith("text/plain"))
+        self.assertEqual(self.c.get("/api/chat/export?format=pdf").status_code, 400)
+        # empty chat → 404
+        (self.projs / "sb-a" / "chat.json").write_text("[]", encoding="utf-8")
+        self.assertEqual(self.c.get("/api/chat/export").status_code, 404)
+
+    # ---------- tags ----------
+    def test_source_tags_list_and_string(self):
+        r = self.c.post("/api/sources", json={
+            "kind": "text", "name": "doc1", "text": "เนื้อหาทดสอบ",
+            "tags": ["การตลาด", "q3", "  "],
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["source"]["tags"], ["การตลาด", "q3"])
+        r = self.c.post("/api/sources", json={
+            "kind": "text", "name": "doc2", "text": "อีกข้อความ",
+            "tags": "a, b ,,c",
+        })
+        self.assertEqual(r.get_json()["source"]["tags"], ["a", "b", "c"])
+        # empty text refused
+        self.assertEqual(self.c.post("/api/sources", json={"kind": "text", "text": "  "}).status_code, 400)
+        # sources persisted to sandbox only
+        srcs = json.loads((self.projs / "sb-a" / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(srcs), 2)
+
+    # ---------- LM Studio ----------
+    def test_lm_status_endpoint_shape(self):
+        orig_up, orig_models = server._lm_server_up, server._lm_loaded_models
+        server._lm_server_up = lambda: True
+        server._lm_loaded_models = lambda: [("qwen/qwen3.8-27b", "idle", True)]
+        try:
+            r = self.c.get("/api/lm/status")
+        finally:
+            server._lm_server_up, server._lm_loaded_models = orig_up, orig_models
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertTrue(d["up"])
+        self.assertEqual(d["loaded"], [{"model": "qwen/qwen3.8-27b", "status": "idle", "vision": True}])
+        self.assertIn("url", d)
+        self.assertIn("default", d)
+
+    def test_lm_status_down(self):
+        orig_up, orig_models = server._lm_server_up, server._lm_loaded_models
+        server._lm_server_up = lambda: False
+        try:
+            d = self.c.get("/api/lm/status").get_json()
+        finally:
+            server._lm_server_up, server._lm_loaded_models = orig_up, orig_models
+        self.assertFalse(d["up"])
+        self.assertEqual(d["loaded"], [])
+
+    def test_lm_loaded_models_parses_lms_json(self):
+        fake = self.sandbox / "fake-lms"
+        fake.write_text(FAKE_LMS, encoding="utf-8")
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        old = os.environ.get("LMSTUDIO_BIN")
+        os.environ["LMSTUDIO_BIN"] = str(fake)
+        try:
+            out = server._lm_loaded_models()
+        finally:
+            if old is None:
+                os.environ.pop("LMSTUDIO_BIN", None)
+            else:
+                os.environ["LMSTUDIO_BIN"] = old
+        self.assertEqual(out[0], ("qwen/test-7b", "idle", True))
+        self.assertEqual(out[1][0], "no-status-model")
+
+    def test_lm_start_endpoint(self):
+        orig_start, orig_up = server._lm_start_server, server._lm_server_up
+        server._lm_start_server = lambda port=None: {"ok": True, "stdout": "fake start", "stderr": ""}
+        server._lm_server_up = lambda: False
+        try:
+            r = self.c.post("/api/lm/start")
+        finally:
+            server._lm_start_server, server._lm_server_up = orig_start, orig_up
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertTrue(d["ok"])
+        self.assertFalse(d["up"])
+        self.assertIn("elapsed", d)
+
+    # ---------- health ----------
+    def test_frontend_served(self):
+        r = self.c.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"SearchBook", r.data)
+
+    # ---------- digest (FEAT s2) ----------
+    def _today_str(self):
+        return time.strftime("%Y-%m-%d")
+
+    def test_digest_today_counts(self):
+        now_ms = int(time.time() * 1000)
+        (self.projs / "sb-a" / "chat.json").write_text(json.dumps([
+            {"role": "user", "content": "คำถามวันนี้", "ts": now_ms},
+            {"role": "assistant", "content": "คำตอบวันนี้", "ts": now_ms + 1000},
+            {"role": "user", "content": "คำถามเก่า", "ts": 1750000000000},
+        ], ensure_ascii=False), encoding="utf-8")
+        (self.projs / "sb-a" / "sources.json").write_text(json.dumps([
+            {"id": "n1", "name": "แหล่งใหม่", "type": "text", "added_at": self._today_str() + " 09:00"},
+            {"id": "o1", "name": "แหล่งเก่า", "type": "text", "added_at": "2020-01-01 09:00"},
+        ], ensure_ascii=False), encoding="utf-8")
+        r = self.c.get("/api/digest")
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["pid"], "sb-a")
+        self.assertEqual(d["date"], self._today_str())
+        self.assertEqual(d["n_questions"], 1)
+        self.assertEqual(d["n_answers"], 1)
+        self.assertEqual(d["n_new_sources"], 1)
+        self.assertEqual(d["questions"][0]["content"], "คำถามวันนี้")
+        self.assertEqual(d["new_sources"][0]["id"], "n1")
+
+    def test_digest_other_pid_readonly(self):
+        now_ms = int(time.time() * 1000)
+        (self.projs / "sb-b" / "chat.json").write_text(json.dumps([
+            {"role": "user", "content": "ถามใน B", "ts": now_ms},
+        ], ensure_ascii=False), encoding="utf-8")
+        r = self.c.get("/api/digest?pid=sb-b")
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["pid"], "sb-b")
+        self.assertEqual(d["n_questions"], 1)
+        # active (sb-a) ต้องไม่ปนมา
+        r2 = self.c.get("/api/digest")
+        self.assertEqual(r2.get_json()["n_questions"], 0)
+
+    def test_digest_unknown_pid_404(self):
+        r = self.c.get("/api/digest?pid=zzz-nope")
+        self.assertEqual(r.status_code, 404)
+
+
+# ================= Encryption-at-rest tests =================
+# Dedicated class with its own 32-byte key (NOT the real .env key) so it is
+# self-contained and never touches real user data. Restores global key in tearDown.
+
+import crypto_store as _cs  # noqa: E402
+
+
+class SearchBookEncryptionTest(unittest.TestCase):
+    KEY = b"\x5a" * 32  # test-only key (32 bytes)
+
+    def setUp(self):
+        self.sandbox = Path(tempfile.mkdtemp(prefix="searchbook-enc-test-"))
+        self.projs = self.sandbox / "projects"
+        self.projs.mkdir(parents=True)
+        self.saved = {k: getattr(server, k) for k in (
+            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR")}
+        server.DATA = self.sandbox
+        server.PROJECTS_DIR = self.projs
+        server.PROJECTS_JSON = self.sandbox / "projects.json"
+        server.ACTIVE_JSON = self.sandbox / "active.json"
+        server.BACKUP_DIR = self.sandbox / "backups"
+        self.saved_key = _cs.get_key()
+        _cs.set_key(self.KEY)
+        root = self.projs / "e-a"
+        for sub in ("text", "chunks", "images", "audio", "video", "jobs", "other"):
+            (root / sub).mkdir(parents=True)
+        (root / "sources.json").write_text("[]", encoding="utf-8")
+        (root / "notes.json").write_text("[]", encoding="utf-8")
+        server.PROJECTS_JSON.write_text(json.dumps([
+            {"id": "e-a", "name": "E A", "created_at": 1}
+        ], ensure_ascii=False), encoding="utf-8")
+        server.ACTIVE_JSON.write_text(json.dumps({"pid": "e-a"}), encoding="utf-8")
+        self.c = server.app.test_client()
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(server, k, v)
+        _cs.set_key(self.saved_key)
+        shutil.rmtree(self.sandbox, ignore_errors=True)
+
+    def test_encrypt_bytes_roundtrip_and_magic(self):
+        blob = _cs.encrypt_bytes("hello".encode(), self.KEY)
+        self.assertTrue(_cs.is_encrypted(blob))
+        self.assertTrue(blob.startswith(_cs.MAGIC))
+        self.assertNotIn(b"hello", blob)
+        self.assertEqual(_cs.decrypt_bytes(blob, self.KEY), b"hello")
+
+    def test_encrypt_content_degrades_without_key(self):
+        _cs.set_key(None)
+        out = _cs.encrypt_content(b"plain")
+        self.assertEqual(out, b"plain")
+        self.assertEqual(_cs.decrypt_content(out), b"plain")
+
+    def test_write_read_text_file_roundtrip(self):
+        p = self.projs / "e-a" / "text"
+        p.mkdir(parents=True, exist_ok=True)
+        target = p / "secret.txt"
+        text = "เนื้อหาลับ Thai 🤫"
+        _cs.write_text_file(target, text)
+        blob = target.read_bytes()
+        self.assertTrue(_cs.is_encrypted(blob), "on-disk must be ciphertext")
+        self.assertNotIn(text.encode(), blob)
+        self.assertEqual(_cs.read_text_file(target), text)
+
+    def test_read_text_file_backward_compat_plaintext(self):
+        # ไฟล์ plaintext เก่าต้องอ่านได้เหมือนเดิม (auto-detect ทั้งมี/ไม่มี key)
+        target = self.projs / "e-a" / "text" / "old.txt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("legacy plain", encoding="utf-8")
+        self.assertEqual(_cs.read_text_file(target), "legacy plain")
+
+    def test_read_text_file_missing_raises(self):
+        with self.assertRaises(FileNotFoundError):
+            _cs.read_text_file(self.projs / "e-a" / "nope.txt")
+
+    def test_migrate_project_converts_plaintext(self):
+        root = self.projs / "e-a"
+        (root / "sources.json").write_text("[]", encoding="utf-8")
+        (root / "text").mkdir(exist_ok=True)
+        (root / "text" / "a.txt").write_text("A content", encoding="utf-8")
+        n = _cs.migrate_project(root, self.KEY)
+        self.assertGreaterEqual(n, 2)
+        self.assertTrue(_cs.is_encrypted((root / "sources.json").read_bytes()))
+        self.assertTrue(_cs.is_encrypted((root / "text" / "a.txt").read_bytes()))
+        self.assertEqual(_cs.read_text_file(root / "text" / "a.txt"), "A content")
+        # idempotent — run again ไม่แปลงเพิ่ม
+        self.assertEqual(_cs.migrate_project(root, self.KEY), 0)
+
+    def test_api_chat_history_roundtrip_encrypted(self):
+        # API save → on-disk ciphertext → API read คืน plaintext
+        self.c.post("/api/projects/activate", json={"id": "e-a"})
+        r = self.c.post("/api/chat/history", json={"messages": [
+            {"role": "user", "content": "ถามลับ", "ts": 1},
+        ]})
+        self.assertEqual(r.status_code, 200)
+        chatp = self.projs / "e-a" / "chat.json"
+        blob = chatp.read_bytes()
+        self.assertTrue(_cs.is_encrypted(blob), "chat.json on-disk must be ciphertext")
+        self.assertNotIn("ถามลับ".encode(), blob)
+        msgs = self.c.get("/api/chat/history").get_json()["messages"]
+        self.assertEqual(msgs[0]["content"], "ถามลับ")
+
+    def test_export_zip_is_plaintext(self):
+        # export ต้อง decrypt — zip ไม่มี ciphertext
+        root = self.projs / "e-a"
+        (root / "text").mkdir(exist_ok=True)
+        (root / "text" / "doc.txt").write_text("exportable text", encoding="utf-8")
+        _cs.migrate_project(root, self.KEY)
+        r = self.c.get("/api/projects/e-a/export")
+        self.assertEqual(r.status_code, 200)
+        z = zipfile.ZipFile(io.BytesIO(r.data))
+        self.assertIn("text/doc.txt", z.namelist())
+        data = z.read("text/doc.txt")
+        self.assertEqual(data, b"exportable text")
+        self.assertFalse(data.startswith(_cs.MAGIC))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

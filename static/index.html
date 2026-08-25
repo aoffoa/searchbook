@@ -1,0 +1,2423 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SearchBook — ค้นคว้าจากแหล่งข้อมูลของคุณ</title>
+<style>
+:root{
+  --bg:#1e1e1e; --bg2:#252525; --bg3:#2d2d2d; --bg4:#383838;
+  --fg:#e8e6e3; --muted:#9b9894; --line:#3a3a3a;
+  --accent:#7c9eff; --accent2:#5a7fd6; --good:#7fc98b; --bad:#e07a6a;
+  --card:#2a2a2a;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Thai",sans-serif;overflow:hidden}
+button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input,textarea,select{font:inherit;color:var(--fg)}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#444;border-radius:5px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ══════════ PIP Calculator ══════════ */
+#calcPipBtn{width:34px;height:34px;border-radius:9px;background:var(--bg4);border:1px solid var(--line);color:var(--fg);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s;flex-shrink:0;margin-left:6px}
+#calcPipBtn:hover{background:#3a4152;border-color:var(--accent2);transform:translateY(-1px)}
+#calcPipBtn.on{background:var(--accent);border-color:var(--accent);color:#10131c}
+#backupBtn{width:34px;height:34px;border-radius:9px;background:var(--bg4);border:1px solid var(--line);color:var(--fg);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s;flex-shrink:0;margin-left:6px}
+#backupBtn:hover{background:#3a4152;border-color:var(--accent2);transform:translateY(-1px)}
+#clockBox{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;padding:3px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg4);font-variant-numeric:tabular-nums;flex-shrink:0}
+#clockTime{font-size:15px;font-weight:700;letter-spacing:.5px}
+#clockDate{font-size:10px;color:var(--muted)}
+#calcPip{position:fixed;right:18px;bottom:18px;z-index:2900;width:246px;background:var(--bg3);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.55);overflow:hidden;opacity:0;pointer-events:none;transform:translateY(10px) scale(.97);transition:opacity .15s,transform .15s}
+#calcPip.open{opacity:1;pointer-events:auto;transform:none}
+#calcPip.dragging{transition:none;box-shadow:0 26px 60px rgba(0,0,0,.65)}
+#calcPip.min #calcDisp,#calcPip.min #calcKeys{display:none}
+#calcHead{display:flex;align-items:center;gap:8px;padding:9px 12px;background:var(--bg4);border-bottom:1px solid var(--line);cursor:grab;user-select:none}
+#calcHead:active{cursor:grabbing}
+#calcHead h3{font-size:13px;font-weight:600;flex:1}
+#calcHead .file-hint{font-size:10.5px}
+#calcHead button{width:24px;height:24px;border-radius:6px;font-size:12px;color:var(--muted)}
+#calcHead button:hover{background:var(--bg);color:var(--fg)}
+#calcDisp{padding:10px 14px 12px;text-align:right;background:var(--bg2)}
+#calcExpr{font-size:11.5px;color:var(--muted);min-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#calcMain{font-size:26px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.3px;font-variant-numeric:tabular-nums}
+#calcKeys{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:10px 12px 12px}
+#calcKeys button{height:44px;border-radius:10px;background:var(--bg4);font-size:16px;font-weight:500;transition:background .1s,transform .05s}
+#calcKeys button:active{transform:scale(.95)}
+#calcKeys button:hover{background:#404040}
+#calcKeys button.op{background:#3a3f52;color:var(--accent)}
+#calcKeys button.op:hover{background:#434a63}
+#calcKeys button.fn{background:#333333;color:var(--muted)}
+#calcKeys button.eq{background:var(--accent);color:#10131c;font-weight:700}
+#calcKeys button.eq:hover{background:#8faaff}
+#notePipBtn{width:34px;height:34px;border-radius:9px;background:var(--bg4);border:1px solid var(--line);color:var(--fg);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s;flex-shrink:0;margin-left:6px}
+#notePipBtn:hover{background:#3a4152;border-color:var(--accent2);transform:translateY(-1px)}
+#notePipBtn.on{background:var(--accent);border-color:var(--accent);color:#10131c}
+#notePip{position:fixed;right:18px;top:64px;z-index:2900;width:300px;background:var(--bg3);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.55);overflow:hidden;opacity:0;pointer-events:none;transform:translateY(-8px) scale(.97);transition:opacity .15s,transform .15s}
+#notePip.open{opacity:1;pointer-events:auto;transform:none}
+#notePip.dragging{transition:none;box-shadow:0 26px 60px rgba(0,0,0,.65)}
+#notePip.min #noteBodyWrap,#notePip.min #noteBtnRow,#notePip.min #noteListWrap{display:none}
+#noteHead{display:flex;align-items:center;gap:8px;padding:9px 12px;background:var(--bg4);border-bottom:1px solid var(--line);cursor:grab;user-select:none}
+#noteHead:active{cursor:grabbing}
+#noteHead h3{font-size:13px;font-weight:600;flex:1}
+#noteHead .file-hint{font-size:10.5px}
+#noteHead button{width:24px;height:24px;border-radius:6px;font-size:12px;color:var(--muted)}
+#noteHead button:hover{background:var(--bg);color:var(--fg)}
+#noteBodyWrap{padding:10px 12px 4px}
+#noteBody{width:100%;min-height:84px;max-height:160px;resize:vertical;background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.5;color:var(--fg);font-family:inherit}
+#noteBody:focus{outline:none;border-color:var(--accent2)}
+#noteBtnRow{display:flex;gap:6px;padding:8px 12px 10px}
+#noteSaveBtn{flex:1;height:30px;border-radius:8px;background:var(--accent);color:#10131c;font-size:12.5px;font-weight:600;transition:background .1s}
+#noteSaveBtn:hover:not(:disabled){background:#8faaff}
+#noteSaveBtn:disabled{opacity:.6;cursor:default}
+#noteCancelBtn{height:30px;padding:0 10px;border-radius:8px;background:var(--bg4);color:var(--muted);font-size:12px;display:none}
+#noteCancelBtn:hover{background:#3a4152;color:var(--fg)}
+#noteListWrap{max-height:230px;overflow-y:auto;border-top:1px solid var(--line)}
+#noteListWrap::-webkit-scrollbar{width:8px}
+#noteListWrap::-webkit-scrollbar-thumb{background:var(--bg4);border-radius:4px}
+.note-empty{padding:18px 12px;text-align:center;color:var(--muted);font-size:12px;line-height:1.6}
+.note-card{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .1s}
+.note-card:hover{background:var(--bg4)}
+.note-card:last-child{border-bottom:none}
+.note-top{display:flex;align-items:center;gap:6px}
+.note-title{flex:1;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note-del{width:22px;height:22px;border-radius:6px;font-size:11px;color:var(--muted);flex-shrink:0}
+.note-del:hover{background:#5a2734;color:#ff9db1}
+.note-date{font-size:10.5px;color:var(--muted);margin-top:2px}
+.note-content{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.45;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
+/* ── layout: 3 panes (ซ้าย=แหล่งข้อมูล · กลาง=ถาม AI · ขวา=export) ── */
+#app{display:grid;grid-template-columns:260px minmax(0,1fr) 340px;height:calc(100vh - 50px);gap:0}
+#app.src-collapsed{grid-template-columns:260px minmax(0,1fr) 46px}
+.pane{overflow-y:auto;min-width:0}
+.pane-head{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:14px 16px;background:linear-gradient(var(--bg) 80%,transparent);border-bottom:1px solid var(--line);flex-shrink:0}
+.pane-head h2{font-size:14px;font-weight:600;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hidden{display:none!important}
+
+/* rail (collapsed) */
+.rail{display:none;writing-mode:vertical-rl;padding:16px 0;letter-spacing:1px;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;text-align:center;user-select:none}
+.src-collapsed #sourcesPane .rail{display:block}
+.src-collapsed #sourcesPane .pane-head,.src-collapsed #sourcesPane .src-list,.src-collapsed #sourcesPane .add-row{display:none}
+
+/* ── ซ้าย: sources ── */
+#sourcesPane{border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.src-list{flex:1;overflow-y:auto;padding:8px 12px 20px}
+.src-card{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;transition:border-color .15s}
+.src-card:hover{border-color:var(--accent2)}
+.src-card.active{border-color:var(--accent)}
+.src-ico{width:34px;height:34px;border-radius:8px;background:var(--bg4);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;overflow:hidden}
+.src-ico img{width:100%;height:100%;object-fit:cover}
+.src-meta{flex:1;min-width:0}
+.src-name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src-del{color:var(--muted);font-size:15px;padding:4px 6px;border-radius:6px;opacity:0}
+.src-card:hover .src-del{opacity:1}
+.src-del:hover{color:var(--bad);background:rgba(224,122,106,.12)}
+.src-empty{color:var(--muted);font-size:13px;text-align:center;padding:36px 16px;line-height:1.9}
+.src-empty .big{font-size:34px;display:block;margin-bottom:8px}
+.src-warn{color:#e05252;margin-left:6px;cursor:help}
+.src-warn:hover{color:#ff7b7b}
+/* tags */
+.src-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+.tag-chip{font-size:10px;padding:1px 7px;border-radius:999px;background:rgba(124,158,255,.14);color:var(--accent);border:1px solid rgba(124,158,255,.3);white-space:nowrap}
+.tag-filter-bar{display:flex;flex-wrap:wrap;gap:5px;padding:8px 12px 2px;flex-shrink:0}
+.tag-filter-bar:empty{display:none}
+.tf-chip{font-size:11px;padding:3px 10px;border-radius:999px;background:var(--bg3);border:1px solid var(--line);color:var(--muted);cursor:pointer;transition:all .15s}
+.tf-chip:hover{color:var(--fg);border-color:var(--accent2)}
+.tf-chip.on{background:var(--accent);border-color:var(--accent);color:#10131c;font-weight:600}
+.tags-input{width:100%;background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:9px 12px;outline:none;font-size:12.5px}
+.tags-input:focus{border-color:var(--accent)}
+.tags-hint{font-size:10.5px;color:var(--muted);margin-top:4px}
+/* semantic search toggle */
+.sem-toggle{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:0 12px;cursor:pointer;user-select:none;flex-shrink:0;transition:all .15s;height:42px}
+.sem-toggle:hover{color:var(--fg);border-color:var(--accent2)}
+.sem-toggle.on{color:var(--accent);border-color:var(--accent);background:rgba(124,158,255,.1)}
+.sem-toggle input{display:none}
+.res-semantic{font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(167,139,250,.18);color:#b8a5ff}
+.res-proj{font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(52,211,153,.15);color:#4ade80}
+
+/* add source buttons */
+.add-row{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;padding:10px 12px;border-top:1px solid var(--line);flex-shrink:0}
+.add-btn{display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 2px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:10.5px;color:var(--muted);transition:all .15s}
+.add-btn:hover{border-color:var(--accent);color:var(--fg);background:var(--bg3)}
+.add-btn .i{font-size:17px}
+
+/* ── กลาง: chat + search ── */
+#centerPane{display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.pane-tabs-inline{display:flex;gap:6px}
+.pane-tabs-inline .ptab{padding:4px 11px;font-size:12px;border-radius:8px;color:var(--muted);background:var(--bg3);border:1px solid var(--line);transition:all .15s;white-space:nowrap}
+.pane-tabs-inline .ptab:hover{color:var(--fg)}
+.pane-tabs-inline .ptab.on{color:var(--fg);background:var(--bg4);border-color:var(--accent2)}
+#chatTab,#searchTab{display:flex;flex-direction:column;flex:1;min-height:0}
+.model-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px;flex-shrink:0}
+.model-bar select{flex:1;background:var(--bg3);border:1px solid var(--line);border-radius:7px;padding:5px 8px;font-size:12px;outline:none;min-width:0}
+.status-dot{width:8px;height:8px;border-radius:50%;background:var(--bad);flex-shrink:0}
+.status-dot.up{background:var(--good)}
+.lm-banner{display:none;align-items:center;gap:10px;padding:10px 14px;background:rgba(255,90,90,.12);border-bottom:1px solid rgba(255,90,90,.4);font-size:12.5px;color:#ffb4b4;flex-shrink:0;flex-wrap:wrap}
+.lm-banner.show{display:flex}
+.lm-banner button{padding:5px 12px;border-radius:7px;border:1px solid rgba(255,120,120,.6);background:rgba(255,90,90,.2);color:#ffd7d7;cursor:pointer;font-size:12px}
+.lm-banner button:hover{background:rgba(255,90,90,.38)}
+.lm-warmup{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.lm-warmup .spin{display:inline-block;animation:lmspin 1s linear infinite}
+@keyframes lmspin{to{transform:rotate(360deg)}}
+.chat-msgs{flex:1;overflow-y:auto;padding:14px 14px 8px;display:flex;flex-direction:column;gap:12px}
+.msg{display:flex;gap:9px;max-width:95%}
+.msg.user{align-self:flex-end;flex-direction:row-reverse}
+.msg-avatar{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0}
+.msg.ai .msg-avatar{background:linear-gradient(135deg,#4a6fd4,#7c9eff);color:#fff}
+.msg.user .msg-avatar{background:var(--bg4);color:var(--muted)}
+.msg-body{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 13px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;min-width:0}
+.msg.user .msg-body{background:#31405f;border-color:#3d5178}
+.msg-body .err{color:var(--bad)}
+.msg-body .typing::after{content:"▋";animation:blink 1s infinite}
+@keyframes blink{50%{opacity:0}}
+.cites{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+.cite-chip{display:flex;align-items:center;gap:5px;font-size:11px;background:var(--bg4);border-radius:6px;padding:3px 8px;color:var(--muted);cursor:pointer}
+.cite-chip b{color:var(--accent);font-weight:700}
+.cite-chip:hover{background:#454545;color:var(--fg)}
+.chat-welcome{margin:auto;text-align:center;color:var(--muted);font-size:13px;padding:30px 24px;line-height:2.1}
+.chat-welcome .big{font-size:40px;display:block;margin-bottom:10px}
+.chat-welcome .tip{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:8px;text-align:left;font-size:12px;cursor:pointer}
+.chat-welcome .tip:hover{border-color:var(--accent2);color:var(--fg)}
+.chat-input{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line);flex-shrink:0}
+.chat-input textarea{flex:1;background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:10px 13px;resize:none;outline:none;max-height:120px;font-size:13.5px;line-height:1.5}
+.chat-input textarea:focus{border-color:var(--accent)}
+.send-btn{width:42px;height:42px;border-radius:10px;background:var(--accent);color:#0e1526;font-size:17px;font-weight:700;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.send-btn:disabled{opacity:.4;cursor:default}
+/* image compare bar */
+.cmp-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--line);background:var(--bg3);flex-shrink:0}
+.cmp-thumb{width:30px;height:30px;border-radius:7px;object-fit:cover;border:1px solid var(--line);flex-shrink:0}
+.cmp-name{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.cmp-bar input{flex:1;min-width:0;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12.5px;outline:none}
+.cmp-bar input:focus{border-color:var(--accent)}
+.cmp-x{color:var(--muted);font-size:13px;padding:4px 7px;border-radius:6px;flex-shrink:0}
+.cmp-x:hover{color:var(--bad);background:rgba(224,122,106,.12)}
+.cam-btn{width:36px;height:36px;border-radius:10px;background:var(--bg4);color:var(--muted);font-size:16px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.cam-btn:hover{color:var(--fg);background:#454545}
+.cam-btn.on{color:var(--accent);background:rgba(124,158,255,.18)}
+.msg-body .cmp-in-msg{max-width:180px;max-height:180px;border-radius:8px;display:block;margin-bottom:6px;object-fit:cover}
+
+/* search tab */
+.search-box{display:flex;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);flex-shrink:0}
+.search-box input{flex:1;background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:11px 14px;font-size:15px;outline:none}
+.search-box input:focus{border-color:var(--accent)}
+.search-results{padding:14px 16px;flex:1;overflow-y:auto}
+.res-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px;cursor:pointer;transition:border-color .15s}
+.res-card:hover{border-color:var(--accent2)}
+.res-top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.res-badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:rgba(124,158,255,.15);color:var(--accent)}
+.res-src{font-size:12px;color:var(--muted);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res-score{font-size:11px;color:var(--muted)}
+.res-text{font-size:13px;color:#c9c7c4;line-height:1.7}
+.res-text mark{background:rgba(124,158,255,.28);color:var(--fg);border-radius:3px;padding:0 1px}
+#viewText mark{background:rgba(124,158,255,.38);color:#fff;border-radius:3px;padding:0 1px}
+#viewText mark.cited{background:rgba(255,184,76,.3);color:#fff;border-top:2px solid var(--accent);box-shadow:0 0 0 1px rgba(255,184,76,.45);display:inline;scroll-margin-top:8px}
+.src-backlink{display:flex;align-items:center;gap:6px;margin:0 0 10px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel2,#1a1917);font-size:12.5px}
+.src-backlink a{color:var(--accent);text-decoration:none;font-weight:600;word-break:break-all}
+.src-backlink a:hover{text-decoration:underline}
+.res-actions{display:flex;gap:8px;margin-top:10px}
+.mini-btn{font-size:12px;padding:5px 10px;border-radius:7px;background:var(--bg4);color:var(--muted)}
+.mini-btn:hover{color:var(--fg);background:#454545}
+.search-empty{color:var(--muted);text-align:center;padding:60px 20px;font-size:13px;line-height:2}
+.search-empty .big{font-size:38px;display:block;margin-bottom:10px}
+.result-count{font-size:12px;color:var(--muted);padding:10px 16px 0;flex-shrink:0}
+
+/* ── ขวา: export / output ── */
+#exportPane{border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.export-body{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.exp-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;flex-shrink:0}
+.exp-head{font-size:13px;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+.exp-head .file-hint{font-weight:400}
+.exp-sub{font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.5}
+.exp-fmt-row{display:flex;gap:6px;align-items:center}
+.exp-fmt-row select{flex:1;min-width:0;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:12px;outline:none}
+.exp-input{width:100%;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;outline:none;margin-bottom:8px}
+.exp-input:focus{border-color:var(--accent)}
+.btn-sm{background:var(--accent);color:#0e1526;font-weight:600;padding:7px 12px;border-radius:8px;font-size:12px;white-space:nowrap;transition:filter .15s}
+.btn-sm:hover{filter:brightness(1.1)}
+.btn-sm:disabled{opacity:.45;cursor:default}
+.btn-sm.ghost{background:var(--bg4);color:var(--muted)}
+.btn-sm.ghost:hover{color:var(--fg);background:#454545}
+#outBox{width:100%;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;min-height:90px;max-height:260px;resize:vertical;line-height:1.6;font-family:inherit;outline:none}
+#outBox:focus{border-color:var(--accent)}
+
+/* modals */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:50}
+.overlay.open{display:flex}
+.modal{background:var(--bg2);border:1px solid var(--line);border-radius:16px;width:min(560px,92vw);max-height:84vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.modal-head{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}
+.modal-head h3{font-size:15px;font-weight:600;flex:1}
+.modal-close{color:var(--muted);font-size:18px;padding:4px 8px}
+.modal-close:hover{color:var(--fg)}
+.modal-body{padding:18px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.field input,.field textarea{width:100%;background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:10px 12px;outline:none;font-size:13.5px}
+.field input:focus,.field textarea:focus{border-color:var(--accent)}
+.field textarea{min-height:130px;resize:vertical;line-height:1.6}
+.dropzone{border:2px dashed var(--line);border-radius:12px;padding:26px;text-align:center;color:var(--muted);font-size:13px;cursor:pointer;transition:all .15s}
+.dropzone:hover,.dropzone.over{border-color:var(--accent);color:var(--fg);background:rgba(124,158,255,.06)}
+.dropzone .big{font-size:28px;display:block;margin-bottom:8px}
+.modal-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--line)}
+.btn-primary{background:var(--accent);color:#0e1526;font-weight:600;padding:9px 18px;border-radius:9px}
+.btn-primary:hover{filter:brightness(1.1)}
+.btn-primary:disabled{opacity:.45;cursor:default}
+.btn-ghost{padding:9px 14px;border-radius:9px;color:var(--muted)}
+.btn-ghost:hover{color:var(--fg);background:var(--bg3)}
+.btn-danger{background:var(--bad);color:#fff;font-weight:600;padding:9px 18px;border-radius:9px}
+.btn-danger:hover{filter:brightness(1.1)}
+.modal-foot .err{color:var(--bad);font-size:12px;margin-right:auto;align-self:center}
+.file-hint{font-size:11px;color:var(--muted)}
+/* ── project switcher ── */
+.head-left{display:flex;align-items:center;gap:12px}
+.proj-wrap{position:relative}
+.proj-pill{font-size:12.5px;padding:5px 12px;border-radius:999px;background:var(--bg);border:1px solid var(--line);color:var(--muted);cursor:pointer;font-weight:600;font-family:inherit;white-space:nowrap}
+.proj-pill:hover{border-color:var(--accent);color:var(--fg)}
+.proj-caret{font-size:10px;margin-left:2px}
+.proj-menu{display:none;position:absolute;top:calc(100% + 6px);left:0;min-width:260px;background:var(--bg2);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:200;overflow:hidden}
+.proj-menu.show{display:block}
+.proj-item{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;font-size:13px}
+.proj-item:hover{background:var(--bg3)}
+.proj-item.active .pi-name{color:var(--accent)}
+.pi-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pi-meta{font-size:11px;color:var(--muted);white-space:nowrap}
+.pi-check{color:var(--accent);font-size:12px}
+.pi-del{opacity:.35;border:none;background:none;cursor:pointer;font-size:12px;padding:2px 5px;color:var(--bad);flex-shrink:0;border-radius:6px}
+.proj-item:hover .pi-del{opacity:.7}
+.pi-del:hover{opacity:1;background:rgba(239,68,68,.12)}
+.proj-sep{height:1px;background:var(--line);margin:4px 0}
+.proj-item.new{color:var(--accent);font-weight:600}
+.proj-item .pi-ico{font-size:13px;width:16px;text-align:center}
+/* ── topbar ── */
+.topbar{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--bg2);height:50px;flex-shrink:0}
+.topbar .brand{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;letter-spacing:.2px}
+.topbar .brand .logo{font-size:19px}
+.topbar .brand small{font-size:10.5px;color:var(--muted);font-weight:400;display:block;line-height:1.1}
+.topbar .proj-wrap{margin-left:auto}
+
+/* audio (TTS) */
+.msg-audio{display:flex;gap:6px;align-self:flex-start;margin-top:5px;flex-wrap:wrap}
+.speak-btn{padding:3px 8px;font-size:11px;background:var(--bg4);color:var(--muted);border-radius:7px;transition:all .15s}
+.speak-btn:hover{color:var(--fg);background:#454545}
+.speak-btn.on{color:var(--good);background:rgba(127,201,139,.12)}
+
+/* notes */
+.note-card{background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.note-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.note-date{font-size:10px;color:var(--muted);font-weight:400;white-space:nowrap}
+.note-content{font-size:12px;color:#c9c7c4;white-space:pre-wrap;margin-top:6px;max-height:140px;overflow-y:auto;line-height:1.6}
+.note-actions{display:flex;gap:6px;margin-top:8px;align-items:center}
+.note-edit{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.note-edit textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;min-height:90px;resize:vertical;line-height:1.6;font-family:inherit}
+.note-edit .note-actions{margin-top:0}
+
+/* suggestions (brainstorms) */
+.suggest-box{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.suggest-box .lbl{font-size:10px;color:var(--muted);letter-spacing:.8px;font-weight:600}
+.suggest-chip{font-size:12px;text-align:left;padding:7px 10px;background:var(--bg4);border:1px solid var(--line);border-radius:8px;color:#c9c7c4;transition:all .15s;line-height:1.45}
+.suggest-chip:hover{border-color:var(--accent2);color:var(--fg);background:#3a4152}
+
+/* audio overview (inline in right pane) */
+.ao-stage{font-size:12px;color:var(--muted);text-align:center;padding:6px 0}
+.ao-bar{height:6px;background:var(--bg4);border-radius:3px;overflow:hidden;margin:8px 0}
+.ao-bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .6s;border-radius:3px}
+.ao-player{width:100%;margin-top:4px}
+.ao-script{max-height:220px;overflow-y:auto;font-size:12px;line-height:1.75;margin-top:8px;padding:10px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.ao-line b{color:var(--accent);font-weight:700}
+
+/* toast */
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--bg4);border:1px solid var(--line);padding:10px 18px;border-radius:10px;font-size:13px;z-index:99;transition:transform .25s;max-width:80vw}
+#toast.show{transform:translateX(-50%) translateY(0)}
+#toast.err{border-color:var(--bad);color:var(--bad)}
+
+/* project list (left pane) */
+.proj-list{display:flex;flex-direction:column;gap:8px;padding:12px}
+.proj-row{background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;transition:all .15s;position:relative}
+.proj-row:hover{border-color:var(--accent)}
+.proj-row.active{background:var(--bg4);border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.pr-top{display:flex;align-items:center;gap:6px}
+.pr-name{font-weight:600;font-size:13px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr-badge{font-size:9px;color:var(--accent);flex-shrink:0}
+.pr-del{opacity:0;background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;border-radius:6px;flex-shrink:0;line-height:1}
+.proj-row:hover .pr-del{opacity:.7}
+.pr-del:hover{opacity:1 !important;background:var(--bg3)}
+.pr-exp{opacity:0;background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;border-radius:6px;flex-shrink:0;line-height:1}
+.proj-row:hover .pr-exp{opacity:.7}
+.pr-exp:hover{opacity:1 !important;background:var(--bg3)}
+.msg-meta{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.msg-copy{display:inline-flex;align-items:center;background:var(--bg3);border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:11px;padding:3px 9px;cursor:pointer;white-space:nowrap}
+.msg-copy:hover{color:var(--accent);border-color:var(--accent)}
+.msg-time{font-size:10.5px;color:var(--muted);white-space:nowrap;opacity:.8}
+.msg-star{display:inline-block;margin-left:6px;background:var(--bg3);border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:13px;line-height:1;padding:2px 7px;cursor:pointer;vertical-align:middle}
+.msg-star:hover{color:#ffbb33;border-color:#ffbb33}
+.msg-star.on{color:#ffbb33;border-color:#ffbb33;background:rgba(255,187,51,.10)}
+.msg.pinned .msg-body{border-color:rgba(255,187,51,.55)}
+.msg.pinned .msg-avatar{box-shadow:0 0 0 2px rgba(255,187,51,.4)}
+.pinned-sec{padding:10px 14px 4px;border-bottom:1px solid var(--line);background:rgba(255,187,51,.05);flex-shrink:0}
+.pinned-head{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:700;color:#ffbb33;letter-spacing:.3px;cursor:pointer;user-select:none}
+.pinned-head .ph-caret{font-size:9px;color:var(--muted)}
+.pinned-head .ph-hint{font-weight:400;color:var(--muted);font-size:10.5px;margin-left:auto}
+.pin-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.pin-item{display:flex;align-items:flex-start;gap:8px;text-align:left;background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:8px 10px;cursor:pointer;transition:all .15s;font-family:inherit;font-size:12px;color:#c9c7c4;line-height:1.5}
+.pin-item:hover{border-color:#ffbb33;background:rgba(255,187,51,.07)}
+.pin-item .pi-star{font-size:12px;line-height:1.6;flex-shrink:0}
+.pin-item .pi-txt{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.pin-item .pi-time{font-size:10px;color:var(--muted);white-space:nowrap;flex-shrink:0;margin-top:2px}
+.pin-item .pi-unpin{background:none;border:none;color:var(--muted);cursor:pointer;font-size:11px;padding:2px 4px;border-radius:5px;flex-shrink:0;font-family:inherit}
+.pin-item .pi-unpin:hover{color:#ffbb33;background:rgba(255,187,51,.12)}
+.pin-item .pi-copy{background:none;border:1px solid var(--line);color:var(--muted);cursor:pointer;font-size:10.5px;padding:1px 6px;border-radius:5px;flex-shrink:0;font-family:inherit}
+.pin-item .pi-copy:hover{color:var(--accent);border-color:var(--accent)}
+.msg-flash{animation:msgflash 1.4s ease}
+@keyframes msgflash{0%,60%{background:rgba(255,187,51,.14)}100%{background:transparent}}
+.chat-search-bar{display:flex;gap:6px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--bg2)}
+.chat-search-bar input{flex:1;min-width:0;background:var(--bg3);border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:12.5px}
+.chat-search-bar input[type=date]{flex:0 0 auto;width:132px}
+.chat-search-bar .cnt{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.chat-search-bar .cnt.ok{color:var(--good)}
+.chat-search-bar .cnt.none{color:var(--bad)}
+.chat-search-bar button{font-size:12px;color:var(--muted);padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg3)}
+.chat-search-bar button:hover{color:var(--accent);border-color:var(--accent)}
+input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
+.pr-meta{font-size:11px;color:var(--muted);margin-top:4px}
+.proj-empty{text-align:center;color:var(--muted);font-size:12.5px;padding:24px 12px;line-height:1.7}
+.proj-new-btn{width:100%;padding:10px;border:1px dashed var(--line);border-radius:10px;background:none;color:var(--muted);font-size:12.5px;cursor:pointer;transition:all .15s}
+.proj-new-btn:hover{border-color:var(--accent);color:var(--fg);background:var(--bg3)}
+@media (max-width:1200px){
+  #app{grid-template-columns:220px minmax(0,1fr) 300px}
+  #app.src-collapsed{grid-template-columns:220px minmax(0,1fr) 46px}
+}
+/* ===== Mobile responsive (FEAT s4) ===== */
+@media (max-width:1000px){
+  #app{grid-template-columns:200px minmax(0,1fr)}
+  #paneDetail{grid-column:1 / -1;max-height:40vh;border-left:none;border-top:1px solid var(--line)}
+  #app.src-collapsed{grid-template-columns:200px minmax(0,1fr)}
+}
+@media (max-width:700px){
+  html,body{height:auto;overflow:visible}
+  #app{display:flex;flex-direction:column;height:auto}
+  #app.src-collapsed{display:flex}
+  .pane{width:auto;max-height:none}
+  #paneSources{max-height:35vh;border-bottom:1px solid var(--line)}
+  #paneChat{max-height:70vh}
+  #paneDetail{max-height:60vh;border-top:1px solid var(--line)}
+  .topbar{padding:8px 12px;gap:8px}
+  .brand{font-size:15px}
+  .brand small{display:none}
+  .clock{font-size:11px}
+  .searchbar{flex-wrap:wrap;gap:6px}
+  .sem-toggle,#allProjToggle{order:1}
+  #qInput{flex:1 1 100%;order:2}
+  #searchBtn{flex:1;order:3}
+  .chat-input-row{padding:8px 10px}
+  #msgList{padding:12px 10px}
+  .msg-body{font-size:13px}
+  .res-card{padding:10px}
+}
+</style>
+</head>
+<body>
+
+<!-- ══════════ TOPBAR: brand + project switcher ══════════ -->
+<header class="topbar">
+  <div class="brand"><span class="logo">📖</span><div>SearchBook<small>ค้นคว้าจากแหล่งข้อมูลของคุณ · แยกตามโปรเจค</small></div></div>
+  <button id="calcPipBtn" title="เปิด/ปิดเครื่องคิดเลข" aria-label="เครื่องคิดเลข">🧮</button>
+  <button id="notePipBtn" title="เปิด/ปิดโน้ตข้อมูล" aria-label="โน้ตข้อมูล">📝</button>
+  <button id="backupBtn" title="สำรอง / กู้คืนข้อมูล" aria-label="สำรองข้อมูล">💾</button>
+  <div id="clockBox" title="เวลาปัจจุบัน"><span id="clockTime">--:--:--</span><span id="clockDate"></span></div>
+</header>
+
+<div id="app">
+
+  <!-- ══════════ ซ้าย: โปรเจค ══════════ -->
+  <section id="projPane" class="pane">
+    <div class="pane-head">
+      <h2>🗂 โปรเจค</h2>
+      <span id="projCount" style="font-size:11px;color:var(--muted)"></span>
+      <button class="mini-btn" id="projNewBtn" title="สร้างโปรเจคใหม่">＋</button>
+    </div>
+    <div class="proj-list" id="projList"></div>
+  </section>
+
+  <!-- ══════════ กลาง: ถาม AI / ค้นหา ══════════ -->
+  <section id="centerPane" class="pane">
+    <div class="pane-head">
+      <h2>💬 ถาม AI</h2>
+      <div class="pane-tabs-inline">
+        <button class="ptab on" id="tabChat">💬 ถาม AI</button>
+        <button class="ptab" id="tabSearch">🔎 ค้นหา</button>
+      </div>
+      <button class="mini-btn" id="summarizeBtn" title="สรุปแหล่งข้อมูลที่เลือก (คลิกเลือกทางขวาก่อน)" style="display:none">📝 สรุป</button>
+      <button class="mini-btn" id="clearChat" title="ล้างบทสนทนา">🗑</button>
+      <button class="mini-btn" id="exportChatBtn" title="ส่งออกบทสนทนาเป็น Markdown">⬇ Export</button>
+    </div>
+
+    <div id="chatTab">
+      <div class="lm-banner" id="lmBanner">
+        <span>⚠️ LM Studio ออฟไลน์ — AI ยังใช้ไม่ได้</span>
+        <button id="lmOpenBtn">เปิด LM Studio</button>
+        <button id="lmRetryBtn">ลองอีกครั้ง</button>
+        <span class="lm-warmup" id="lmBannerMsg" style="display:none"></span>
+      </div>
+      <div class="model-bar" id="modelBar">
+        <span class="status-dot" id="lmDot" title="LM Studio status"></span>
+        <select id="modelSel"><option>…</option></select>
+        <span id="encBadge" title="" style="display:none;font-size:12px;line-height:1;cursor:help"></span>
+        <span class="lm-warmup" id="lmWarmup" style="display:none"><span class="spin">⏳</span> กำลังโหลดโมเดล…</span>
+      </div>
+      <div class="chat-search-bar" id="chatSearchBar" title="ค้นหาในแชท — พิมพ์คำ และ/หรือ เลือกวันที่เคยถาม">
+        <input id="chatSearchQ" type="text" placeholder="🔍 ค้นหาในแชท — พิมพ์คำ (เช่น ราคา, เงื่อนไข, สรุป)" autocomplete="off">
+        <input id="chatSearchDate" type="date" title="กรองตามวันที่ข้อความนี้เกิดขึ้น (วันที่ถาม/วันที่ตอบ)">
+        <span class="cnt" id="chatSearchCount"></span>
+        <button id="chatSearchClear" title="ล้างตัวกรอง">✕</button>
+      </div>
+      <div class="pinned-sec" id="pinnedSec" style="display:none">
+        <div class="pinned-head" id="pinnedHead">
+          <span class="ph-caret" id="pinCaret">▼</span> ⭐ คำตอบสำคัญ
+          <span class="ph-hint" id="pinCount"></span>
+        </div>
+        <div class="pin-list" id="pinList"></div>
+      </div>
+      <div class="chat-msgs" id="chatMsgs">
+        <div class="chat-welcome" id="chatWelcome">
+          <span class="big">💬</span>
+          ถามคำถาม แล้ว AI จะตอบจากแหล่งข้อมูลของคุณ<br>พร้อมอ้างอิง [1] [2] — คลิกอ้างอิงเพื่อเปิดดูเนื้อหาต้นฉบับ
+          <span class="tip" data-q="สรุปแหล่งข้อมูลให้หน่อย">📝 สรุปแหล่งข้อมูลที่เลือก</span>
+          <span class="tip" data-q="แหล่งข้อมูลเหล่านี้เกี่ยวกับอะไร?">🤔 แหล่งข้อมูลเหล่านี้เกี่ยวกับอะไร?</span>
+          <span class="tip" data-cmp="1">📷 อัปรูป → ถาม AI เปรียบเทียบกับข้อมูลในโปรเจค (OCR ในเครื่อง)</span>
+        </div>
+      </div>
+      <div class="cmp-bar hidden" id="cmpBar">
+        <button class="cmp-x" id="cmpX" title="นำรูปออก">✕</button>
+        <img class="cmp-thumb" id="cmpThumb" alt="">
+        <span class="cmp-name" id="cmpName"></span>
+        <input id="cmpQuestion" placeholder="ถามเกี่ยวกับรูปนี้… (ว่าง = เปรียบเทียบอัตโนมัติ)" autocomplete="off">
+      </div>
+      <input type="file" id="cmpFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+      <div class="chat-input">
+        <textarea id="chatInput" rows="1" placeholder="ถามเกี่ยวกับแหล่งข้อมูล…"></textarea>
+        <button class="cam-btn" id="camBtn" title="อัปรูป → ถาม AI เปรียบเทียบกับฐานข้อมูล (OCR ในเครื่อง)">📷</button>
+        <button class="send-btn" id="sendBtn" title="ส่ง (Enter)">↑</button>
+      </div>
+    </div>
+
+    <div id="searchTab" class="hidden">
+      <div class="search-box">
+        <input id="qInput" type="text" placeholder="พิมพ์คำค้นหา… (เช่น ราคา, เงื่อนไข, บทที่ 3)" autocomplete="off">
+        <label class="sem-toggle" id="semToggle" title="ค้นแบบความหมาย (semantic) — ใช้ embedding model ของ LM Studio; ถ้า model ไม่พร้อมจะค้นแบบคำหลักอย่างเดียว"><input type="checkbox" id="semChk" checked>✨ ความหมาย</label>
+        <label class="sem-toggle" id="allProjToggle" title="ค้นหาข้ามทุกโปรเจค (ไม่ใช่แค่โปรเจคที่กำลังเปิด)"><input type="checkbox" id="allProjChk">🗂 ทุกโปรเจค</label>
+      </div>
+      <div class="result-count" id="resCount"></div>
+      <div class="search-results" id="resList">
+        <div class="search-empty">
+          <span class="big">🔎</span>
+          เพิ่มแหล่งข้อมูลทางขวา แล้วพิมพ์ค้นหา<br>
+          ผลลัพธ์จะแสดงพร้อมอ้างอิงแหล่งที่มา
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ ซ้าย: แหล่งข้อมูล ══════════ -->
+  <section id="sourcesPane" class="pane">
+    <div class="pane-head">
+      <h2>📚 แหล่งข้อมูล</h2>
+      <span id="srcCount" style="font-size:11px;color:var(--muted)"></span>
+      <button class="mini-btn" id="bulkRefetchBtn" title="ดึงข้อมูลใหม่ทุกแหล่งที่อ่านไม่ได้ (⚠️)" style="display:none">↻⚠</button>
+      <button class="mini-btn" id="collapseSources" title="พับ">⟩</button>
+    </div>
+    <div class="rail" id="sourcesRail">แหล่งข้อมูล</div>
+    <div class="tag-filter-bar" id="tagFilterBar"></div>
+    <div class="src-list" id="srcList"></div>
+    <div class="add-row">
+      <button class="add-btn" id="btnFile" title="เพิ่มไฟล์ (PDF, DOCX, TXT… — เลือกหลายไฟล์ได้)"><span class="i">📄</span>ไฟล์</button>
+      <button class="add-btn" id="btnText" title="วางข้อความเอง"><span class="i">✏️</span>ข้อความ</button>
+      <button class="add-btn" id="btnUrl" title="ดึงเนื้อหาจาก URL"><span class="i">🔗</span>URL</button>
+      <button class="add-btn" id="btnYt" title="ดึง transcript จาก YouTube"><span class="i">▶️</span>YouTube</button>
+      <button class="add-btn" id="btnImg" title="วิเคราะห์รูปด้วย AI (ถอดตัวอักษร + อธิบาย)"><span class="i">🖼️</span>รูปภาพ</button>
+      <button class="add-btn" id="btnAud" title="ถอดเสียงเป็นข้อความ (whisper local)"><span class="i">🎧</span>เสียง</button>
+    </div>
+  </section>
+</div>
+
+<!-- ══════════ MODALS ══════════ -->
+<div class="overlay" id="ovFile">
+  <div class="modal">
+    <div class="modal-head"><h3>เพิ่มไฟล์</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="dropzone" id="dropzone"><span class="big">📁</span>คลิกหรือลากไฟล์มาวางที่นี่ <b>(เลือก/ลากหลายไฟล์พร้อมกันได้)</b><br><span class="file-hint">รองรับ PDF, DOCX, PPTX, XLSX, KEY, NUMBERS, PAGES, TXT, MD, CSV, JSON, HTML (สูงสุด 64MB/ไฟล์)</span></div>
+      <input type="file" id="fileInput" multiple accept=".pdf,.docx,.pptx,.xlsx,.xls,.key,.numbers,.pages,.txt,.md,.markdown,.csv,.json,.html,.htm" hidden>
+      <div class="field"><label>ไฟล์ที่เลือก</label><div id="fileNames" class="file-hint" style="line-height:1.8">—</div></div>
+      <div class="field"><label>ชื่อ (ใช้เมื่อเลือกไฟล์เดียว — เลือกได้)</label><input id="fileName" placeholder="เว้นว่างเพื่อใช้ชื่อไฟล์"></div>
+      <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="fileTags" class="tags-input" placeholder="เช่น งาน, รายงาน, 2569"><div class="tags-hint">ใช้กรอง/จัดหมวดแหล่งข้อมูล — สูงสุด 8 tags</div></div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errFile"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="fileSubmit" disabled>เพิ่ม</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovText">
+  <div class="modal">
+    <div class="modal-head"><h3>เพิ่มข้อความ</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="field"><label>ชื่อ</label><input id="txtName" placeholder="เช่น จดหมายประชุม 20 มี.ค."></div>
+      <div class="field"><label>เนื้อหา</label><textarea id="txtContent" placeholder="วางข้อความที่นี่…"></textarea></div>
+      <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="txtTags" class="tags-input" placeholder="เช่น จดหมาย, การประชุม"><div class="tags-hint">ใช้กรอง/จัดหมวดแหล่งข้อมูล — สูงสุด 8 tags</div></div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errText"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="textSubmit">เพิ่ม</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovUrl">
+  <div class="modal">
+    <div class="modal-head"><h3>เพิ่มจาก URL</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="field"><label>URL</label><input id="urlInput" placeholder="https://… (เว็บ, PDF, Google Docs/Sheets/Slides)"></div>
+      <div class="field"><label>ชื่อ (เลือกได้)</label><input id="urlName" placeholder="ชื่อแหล่งข้อมูล"></div>
+      <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="urlTags" class="tags-input" placeholder="เช่น ข่าว, เว็บไซต์"><div class="tags-hint">ใช้กรอง/จัดหมวดแหล่งข้อมูล — สูงสุด 8 tags</div></div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errUrl"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="urlSubmit">ดึงเนื้อหา</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovYt">
+  <div class="modal">
+    <div class="modal-head"><h3>▶️ เพิ่มจาก YouTube</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="field"><label>ลิงก์วิดีโอ</label><input id="ytUrl" placeholder="https://www.youtube.com/watch?v=…"></div>
+      <div class="field"><label>ชื่อ (เลือกได้ — ว่าง = ใช้ชื่อวิดีโอ)</label><input id="ytName" placeholder="ชื่อแหล่งข้อมูล"></div>
+      <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="ytTags" class="tags-input" placeholder="เช่น วิดีโอ, การศึกษา"><div class="tags-hint">ใช้กรอง/จัดหมวดแหล่งข้อมูล — สูงสุด 8 tags</div></div>
+      <div class="file-hint">ดึงคำบรรยาย (transcript) พร้อมเวลา [mm:ss] + ชื่อวิดีโอ/ช่อง มาเป็นแหล่งข้อมูล — ใช้ค้นหา/ถาม AI/สรุป/Export ได้เหมือนแหล่งอื่น</div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errYt"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="ytSubmit">ดึงวิดีโอ</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovImg">
+  <div class="modal">
+    <div class="modal-head"><h3>🖼️ เพิ่มรูปภาพ</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="dropzone" id="imgDz"><span class="big">🖼️</span>คลิกหรือลากภาพมาวางที่นี่<br><span class="file-hint">รองรับ PNG, JPG, JPEG, WEBP, GIF, BMP (สูงสุด 20MB)</span></div>
+      <input type="file" id="imgInput" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+      <div class="field"><label>พรีวิว</label><div id="imgPrev" class="file-hint" style="display:flex;align-items:center;gap:10px;min-height:40px">— ยังไม่เลือกภาพ —</div></div>
+      <div class="field"><label>ชื่อ (เลือกได้ — ว่าง = AI ตั้งชื่อให้)</label><input id="imgName" placeholder="ชื่อแหล่งข้อมูล"></div>
+      <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="imgTags" class="tags-input" placeholder="เช่น รูป, เอกสารสแกน"><div class="tags-hint">ใช้กรอง/จัดหมวดแหล่งข้อมูล — สูงสุด 8 tags</div></div>
+      <div class="file-hint">AI (LM Studio local) จะวิเคราะห์รูป: ถอดตัวอักษรทุกตัวในรูป + อธิบายเนื้อหา + คีย์เวิร์ด → เก็บเป็นแหล่งข้อมูล ใช้ค้นหา/ถาม AI/สรุป/Export ได้เหมือนแหล่งอื่น</div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errImg"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="imgSubmit" disabled>วิเคราะห์รูป</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovAud">
+  <div class="modal">
+    <div class="modal-head"><h3>🎧 เพิ่มไฟล์เสียง</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="dropzone" id="audDz"><span class="big">🎧</span>คลิกหรือลากไฟล์เสียงมาวางที่นี่<br><span class="file-hint">รองรับ MP3, M4A, WAV, FLAC, OGG, OPUS, AAC, WMA, MP4 (สูงสุด 100MB)</span></div>
+      <input type="file" id="audInput" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.opus,.aac,.wma,.mp4,.mov" hidden>
+      <div class="field"><label>พรีวิว</label><div id="audPrev" class="file-hint" style="display:flex;align-items:center;gap:10px;min-height:40px">— ยังไม่เลือกไฟล์ —</div></div>
+      <div class="field"><label>ชื่อ (เลือกได้ — ว่าง = ใช้ชื่อไฟล์)</label><input id="audName" placeholder="ชื่อแหล่งข้อมูล"></div>
+      <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="audTags" class="tags-input" placeholder="เช่น เสียง, บันทึกการประชุม"><div class="tags-hint">ใช้กรอง/จัดหมวดแหล่งข้อมูล — สูงสุด 8 tags</div></div>
+      <div class="file-hint">ถอดเสียงเป็นข้อความ (whisper local — วิเคราะห์บนเครื่อง ไม่ส่งข้อมูลออกนอกเครื่อง) → เก็บเป็นแหล่งข้อมูล ใช้ค้นหา/ถาม AI/สรุป/Export ได้เหมือนแหล่งอื่น</div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errAud"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="audSubmit" disabled>ถอดเสียง</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovView">
+  <div class="modal" style="width:min(760px,94vw)">
+    <div class="modal-head"><h3 id="viewTitle">แหล่งข้อมูล</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body"><div id="viewBacklink"></div><audio id="viewAudio" controls style="display:none;width:100%;margin-bottom:12px"></audio><img id="viewImg" style="display:none;max-width:100%;max-height:300px;border-radius:10px;margin-bottom:12px" alt=""><pre id="viewText" style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#c9c7c4;font-family:inherit"></pre></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<!-- ══════════ PIP Calculator (floating panel) ══════════ -->
+<div id="calcPip" role="dialog" aria-label="เครื่องคิดเลข">
+  <div id="calcHead">
+    <h3>🧮 เครื่องคิดเลข</h3>
+    <span class="file-hint" title="ลากหัวเพื่อขยับตำแหน่ง">ลากหัวเพื่อขยับ</span>
+    <button id="calcMin" title="ย่อลง">–</button>
+    <button id="calcClose" title="ปิด (Esc)">✕</button>
+  </div>
+  <div id="calcDisp">
+    <div id="calcExpr"></div>
+    <div id="calcMain">0</div>
+  </div>
+  <div id="calcKeys">
+    <button class="fn" data-k="C" title="ล้างทั้งหมด (C)">C</button>
+    <button class="fn" data-k="⌫" title="ลบตัวหลังสุด">⌫</button>
+    <button class="fn" data-k="±" title="สลับเครื่องหมาย">±</button>
+    <button class="op" data-k="/" title="หาร">÷</button>
+    <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button class="op" data-k="*" title="คูณ">×</button>
+    <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button class="op" data-k="-" title="ลบ">−</button>
+    <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button class="op" data-k="+" title="บวก">+</button>
+    <button class="fn" data-k="%" title="ร้อยละ (ของตัวแรก)">%</button>
+    <button data-k="0">0</button><button data-k=".">.</button><button class="eq" data-k="=" title="เท่ากับ">=</button>
+  </div>
+</div>
+
+<!-- ══════════ NOTE PiP: โน้ตข้อมูลแบบง่าย (แยกตามโปรเจค) ══════════ -->
+<div id="notePip" role="dialog" aria-label="โน้ตข้อมูล">
+  <div id="noteHead">
+    <h3>📝 โน้ต</h3>
+    <span class="file-hint" title="ลากหัวเพื่อขยับตำแหน่ง">ลากหัวเพื่อขยับ</span>
+    <button id="noteMin" title="ย่อลง">–</button>
+    <button id="noteClose" title="ปิด (Esc)">✕</button>
+  </div>
+  <div id="noteBodyWrap">
+    <textarea id="noteBody" placeholder="พิมพ์โน้ตข้อมูล… (บันทึกแยกตามโปรเจค)" maxlength="5000"></textarea>
+  </div>
+  <div id="noteBtnRow">
+    <button id="noteSaveBtn">บันทึกโน้ต</button>
+    <button id="noteCancelBtn" title="ยกเลิกการแก้ไข">ยกเลิก</button>
+  </div>
+  <div id="noteListWrap"><div id="noteList"></div></div>
+</div>
+
+<!-- ══════════ MODAL: สร้างโปรเจคใหม่ ══════════ -->
+<div class="overlay" id="ovProj">
+  <div class="modal">
+    <div class="modal-head"><h3>📁 สร้างโปรเจคใหม่</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="file-hint" style="margin-bottom:10px">แต่ละโปรเจคจะมีโฟลเดอร์ของตัวเองหลังบ้าน — แบ่งเป็น <b>ข้อความ · รูป · เสียง · วิดีโอ · อื่นๆ</b> — และแหล่งข้อมูล/โน้ต/บทสนทนาแยกจากกันโดยอัตโนมัติ</div>
+      <input id="projName" placeholder="ชื่อโปรเจค เช่น การบ้านวิชาเอก, งานวิจัย Q4…" style="width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px" maxlength="60">
+      <div class="file-hint" style="margin-top:8px">สร้างเสร็จจะสลับไปโปรเจคใหม่ทันที</div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errProj"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="projCreate">สร้างโปรเจค</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ MODAL: ยืนยันลบโปรเจค ══════════ -->
+<div class="overlay" id="ovDelProj">
+  <div class="modal" style="width:min(440px,92vw)">
+    <div class="modal-head"><h3>⚠️ ยืนยันการลบโปรเจค</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div style="font-size:13.5px;line-height:1.7">กำลังจะลบโปรเจค <b id="delProjName" style="color:var(--bad)"></b> ออกไปถาวร</div>
+      <div class="file-hint" id="delProjMeta"></div>
+      <div class="dropzone" style="border-color:var(--bad);color:var(--bad);cursor:default;padding:14px;font-size:12.5px">
+        <span style="font-size:18px;display:block;margin-bottom:6px">🗑</span>
+        แหล่งข้อมูล โน้ต ไฟล์ และบทสนทนาทั้งหมดในโปรเจคนี้อาจ<b>กู้คืนไม่ได้</b>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errDelProj"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-danger" id="delProjConfirm">ลบโปรเจค</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovBackup">
+  <div class="modal" style="width:min(520px,94vw)">
+    <div class="modal-head"><h3>💾 สำรอง / กู้คืนข้อมูล</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div style="font-size:13px;line-height:1.7;color:var(--muted);margin-bottom:10px">
+        ระบบสำรองข้อมูลทั้งหมด (โปรเจค แหล่งข้อมูล โน้ต ไฟล์) อัตโนมัติ<b>ทุกวัน 03:00</b> และเก็บไว้ 7 ไฟล์ล่าสุด
+      </div>
+      <div id="backupList" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;margin-bottom:12px"></div>
+      <div id="backupRestoreWarn" style="display:none;font-size:12.5px;color:var(--warn,#e5a50a);line-height:1.6;margin-bottom:8px">
+        ⚠️ การกู้คืนจะ <b>ล้างข้อมูลปัจจุบันทั้งหมด</b> และแทนที่ด้วยข้อมูลใน backup (ระบบจะสร้าง backup ของสถานะปัจจุบันอัตโนมัติก่อนกู้คืน)
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errBackup"></span>
+      <button class="btn-ghost" data-close>ปิด</button>
+      <button class="btn-primary" id="backupNowBtn">💾 สำรองตอนนี้</button>
+      <button class="btn-danger" id="backupRestoreBtn" style="display:none">กู้คืน</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+const app = $("#app");
+
+let sources = [];
+let currentProjectId = null;
+let projects = [];
+let selectedSource = null; // ตั้งจาก lsGet("sel") ตอน init หลังโหลดโปรเจคเสร็จ
+let selectedFiles = [];
+let pendingFile = null;
+let chatBusy = false;
+let tagFilter = new Set(); // tags ที่กำลังกรอง (FEAT 3)
+
+/* FEAT 3: parse "a, b, c" → ["a","b","c"] (สูงสุด 8, ยาว tag ละ 24) */
+function parseTags(str){
+  if(!str) return [];
+  const out = [];
+  for(const t of str.split(",")){
+    const s = t.trim().slice(0,24);
+    if(s && !out.includes(s) && out.length < 8) out.push(s);
+  }
+  return out;
+}
+
+/* ---------- per-project localStorage (แยกตามโปรเจค — sb_<name>_<pid>) ---------- */
+const lsKey = (name) => "sb_" + name + "_" + (currentProjectId || "init");
+function lsGet(name, fallback=null){ try{ const v = localStorage.getItem(lsKey(name)); return v === null ? fallback : v; }catch(e){ return fallback; } }
+function lsSet(name, v){ try{ localStorage.setItem(lsKey(name), v); }catch(e){} }
+function lsDel(name){ try{ localStorage.removeItem(lsKey(name)); }catch(e){} }
+
+const TYPE_ICO = {pdf:"📕",docx:"📘",txt:"📄",md:"📝",csv:"📊",json:"🧾",html:"🌐",url:"🔗",text:"✏️",youtube:"▶️",image:"🖼️",audio:"🎧"};
+
+/* ---------- utils ---------- */
+function toast(msg, isErr=false){
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "show" + (isErr ? " err" : "");
+  clearTimeout(t._h);
+  t._h = setTimeout(()=>t.className = "", 3200);
+}
+function esc(s){return (s||"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function fmtChars(n){return n > 10000 ? (n/1000).toFixed(1)+"k ตัวอักษร" : n.toLocaleString()+" ตัวอักษร";}
+function buildSearchTerms(q){
+  const terms = [];
+  const ph = (q||"").trim();
+  if(ph.length >= 2) terms.push(ph);
+  for(const t of (q.match(/[A-Za-z0-9_.\-]{2,}/g)||[])) terms.push(t);
+  // ภาษาไทย: token คำย่อยจากคำ compound (เช่น แคมเปญ ดิจิทัล → แคมเปญ, ดิจิทัล)
+  if(/[^\x00-\x7F]/.test(q)){
+    const th = (q.match(/[^\x00-\x7F]+/g)||[]).join(" ");
+    for(const t of th.split(/\s+/)){
+      if(t.length >= 3) terms.push(t);
+      for(const c of [t.slice(0,3), t.slice(-3)]){
+        if(c && c !== t && c.length >= 2) terms.push(c);
+      }
+    }
+  }
+  const out = [];
+  const seen = new Set();
+  for(const t of terms){
+    const k = t.toLowerCase();
+    if(!seen.has(k)){ seen.add(k); out.push(t); }
+  }
+  return out;
+}
+function hl(text, q){
+  if(!q) return esc(text);
+  let out = esc(text);
+  for(const t of buildSearchTerms(q)) out = markTerms(out, [t]);
+  return out;
+}
+function markTerms(out, terms){
+  const rx = s => s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  for(const t of terms){
+    if(!t) continue;
+    out = out.replace(new RegExp(rx(esc(t)),"gi"), m=>"<mark>"+m+"</mark>");
+  }
+  return out;
+}
+// ไฮไลต์ช่วงข้อความที่ AI อ้างถึง (cite.start..cite.end) ในตัวเต็มของ source
+function renderWithCiteRange(text, cite){
+  let out = esc(text);
+  if(cite && typeof cite.start === "number" && typeof cite.end === "number" && cite.end > cite.start){
+    const s = cite.start, e = Math.min(cite.end, text.length);
+    out = out.slice(0, s) + '<mark class="cited" id="citeRange">'+out.slice(s, e)+'</mark>' + out.slice(e);
+  }
+  return out;
+}
+function srcBacklink(s, cite){
+  if(s && s.url){
+    return '<div class="src-backlink">🔗 ต้นฉบับของแหล่งข้อมูลนี้ — '
+      + '<a href="'+esc(s.url)+'" target="_blank" rel="noopener">'+esc(s.url)+'</a> <span style="color:var(--muted)">↗ เปิดในเบราว์เซอร์</span>'
+      + ' <button class="btn" id="refetchBtn" style="margin-left:10px;padding:4px 10px;font-size:12px">↻ ดึงข้อมูลใหม่</button></div>';
+  }
+  return '<div class="src-backlink" style="opacity:.75">📄 แหล่งข้อมูลนี้ไม่มีลิงก์ต้นฉบับ — แสดงเนื้อหาที่เก็บไว้ในฐานข้อมูล'
+    + (cite ? ' (ช่วงที่ AI อ้างถึงไฮไลต์สีส้ม)' : '') + '</div>';
+}
+let _refetchTarget = null;
+// Bulk refetch: ดึงใหม่ทุกแหล่ง URL ที่อ่านไม่ได้ (⚠️)
+document.getElementById("bulkRefetchBtn").addEventListener("click", async ()=>{
+  const bad = sources.filter(s=>s.unreadable && s.type==="url");
+  if(!bad.length) return;
+  if(!confirm("ดึงข้อมูลใหม่ " + bad.length + " แหล่งที่อ่านไม่ได้?\n\n• ต้องเป็นลิงก์สาธารณะที่ล็อกอินไม่ผ่าน\n• iCloud/Drive ที่ล็อกอินอยู่จะดึงไม่ได้ (เซฟไฟล์ลงเครื่องแล้วอัปแทน)")) return;
+  const btn = document.getElementById("bulkRefetchBtn");
+  btn.disabled = true;
+  let ok = 0, fail = 0;
+  for(const s of bad){
+    try{
+      await api("/api/sources/"+s.id+"/refetch", {method:"POST"});
+      ok++;
+    }catch(e){ fail++; }
+  }
+  btn.disabled = false;
+  toast("ดึงใหม่เสร็จ: สำเร็จ " + ok + " · ไม่ได้ " + fail + (fail ? " (บางลิงก์ต้องล็อกอิน — เซฟไฟล์ลงเครื่องแล้วอัปแทน)" : ""), fail>0);
+  await loadSources();
+});
+document.addEventListener("click", async (e)=>{
+  const b = e.target.closest("#refetchBtn");
+  if(!b || !_refetchTarget) return;
+  b.disabled = true; b.textContent = "กำลังดึง…";
+  try{
+    const r = await api("/api/sources/"+_refetchTarget+"/refetch", {method:"POST"});
+    b.textContent = "✓ " + r.chars + " ตัวอักษร";
+    toast("ดึงข้อมูลใหม่แล้ว: " + r.chars + " ตัวอักษร");
+    const t = _refetchTarget; _refetchTarget = null;
+    setTimeout(async ()=>{
+      const s = (sources.find(x=>x.id===t) || t);
+      await loadSources();
+      const s2 = sources.find(x=>x.id===t);
+      if(s2) openView(s2);
+    }, 700);
+  }catch(err){
+    b.disabled = false; b.textContent = "↻ ดึงข้อมูลใหม่";
+    toast("ดึงไม่ได้: " + err.message, true);
+  }
+});
+async function api(url, opts={}, ondata=null){
+  const isForm = !!(opts.body && opts.body instanceof FormData);
+  const headers = Object.assign({}, opts.headers || {});
+  if(!isForm) headers["Content-Type"] = "application/json";
+  const init = Object.assign({}, opts, {headers});
+  if(opts.body !== undefined && !isForm) init.body = JSON.stringify(opts.body);
+  const r = await fetch(url, init);
+  if(!r.ok){
+    let msg = r.statusText;
+    try{ const j = await r.json(); msg = j.error || j.message || msg; }catch(e){}
+    throw new Error(msg);
+  }
+  if(ondata){
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    while(true){
+      const {done, value} = await reader.read();
+      if(done) break;
+      buf += dec.decode(value, {stream:true});
+      let idx;
+      while((idx = buf.indexOf("\n\n")) >= 0){
+        const evt = buf.slice(0, idx); buf = buf.slice(idx+2);
+        for(const line of evt.split("\n")){
+          if(line.startsWith("data: ")){
+            try{ ondata(JSON.parse(line.slice(6))); }catch(e){}
+          }
+        }
+      }
+    }
+    return;
+  }
+  const ct = r.headers.get("content-type")||"";
+  if(ct.includes("application/json")) return r.json();
+  return r;
+}
+function openModal(id){ $(id).classList.add("open"); }
+function closeModals(){ $$(".overlay").forEach(o=>o.classList.remove("open")); }
+$$("[data-close]").forEach(b=>b.onclick = closeModals);
+$$(".overlay").forEach(o=>o.addEventListener("click", e=>{ if(e.target===o) closeModals(); }));
+
+/* ---------- panes (tabs + collapse) ---------- */
+function switchCenterTab(t){
+  const chat = t === "chat";
+  $("#tabChat").classList.toggle("on", chat);
+  $("#tabSearch").classList.toggle("on", !chat);
+  $("#chatTab").classList.toggle("hidden", !chat);
+  $("#searchTab").classList.toggle("hidden", chat);
+}
+$("#tabChat").onclick = ()=>switchCenterTab("chat");
+$("#tabSearch").onclick = ()=>switchCenterTab("search");
+$("#collapseSources").onclick = ()=>app.classList.toggle("src-collapsed");
+$("#sourcesRail").onclick = ()=>app.classList.remove("src-collapsed");
+
+/* ---------- LM Studio models + status (lms ps) ---------- */
+let lmLoaded = []; // model ที่ load อยู่ใน memory ตอนนี้
+function setLmBanner(show, msg){
+  const b = $("#lmBanner"); if(!b) return;
+  b.classList.toggle("show", !!show);
+  const m = $("#lmBannerMsg");
+  if(m){ m.textContent = msg || ""; m.style.display = msg ? "" : "none"; }
+}
+function setWarmup(show, text){
+  const w = $("#lmWarmup"); if(!w) return;
+  w.style.display = show ? "" : "none";
+  if(text) w.innerHTML = '<span class="spin">⏳</span> ' + esc(text);
+}
+async function loadModels(){
+  let d;
+  try{ d = await api("/api/lm/status"); }
+  catch(e){ d = {up:false, loaded:[]}; }
+  if(!d.up){
+    $("#lmDot").classList.remove("up");
+    $("#modelBar").style.opacity = .5;
+    $("#modelSel").innerHTML = '<option>LM Studio ออฟไลน์ — ใช้ปุ่มสีแดงด้านบน</option>';
+    setWarmup(false);
+    if(!$("#lmBanner").classList.contains("show")) setLmBanner(true);
+    setTimeout(loadModels, 5000);
+    return;
+  }
+  setLmBanner(false);
+  $("#lmDot").classList.add("up");
+  $("#modelBar").style.opacity = 1;
+  // list model ที่ server มี
+  try{
+    const m = await api("/api/models");
+    const sel = $("#modelSel");
+    const cur = sel.value;
+    sel.innerHTML = "";
+    for(const mm of m.models){
+      const o = document.createElement("option");
+      o.value = mm; o.textContent = mm;
+      sel.appendChild(o);
+    }
+    if(m.models.length === 0){
+      const o = document.createElement("option");
+      o.value = ""; o.textContent = "(ไม่มี model ใน LM Studio)";
+      sel.appendChild(o);
+    }
+    if(cur && [...sel.options].some(o=>o.value===cur)) sel.value = cur;
+  }catch(e){}
+  // model ไหนอยู่ใน memory แล้ว (lms ps) → ถ้า model ที่เลือกยังไม่ได้ load ให้เตือน
+  lmLoaded = (d.loaded||[]).map(x=>x.model);
+  const selv = $("#modelSel").value;
+  if(selv && lmLoaded.length && !lmLoaded.includes(selv)){
+    setWarmup(true, "กำลังโหลดโมเดล " + selv + " ครั้งแรก… อาจใช้เวลาสักครู่");
+  } else setWarmup(false);
+  setTimeout(loadModels, 5000);
+}
+loadModels();
+// 🔒 badge — สถานะ encryption-at-rest (เรียกครั้งเดียวตอน boot)
+(async () => {
+  try {
+    const d = await api("/api/encryption");
+    if (d && d.enabled) {
+      const b = $("#encBadge");
+      b.style.display = "inline";
+      b.textContent = "🔒";
+      b.title = "เนื้อหาบนดิสก์ถูกเข้ารหัส " + (d.ciphersuite||"") + " (key จาก .env)";
+    }
+  } catch (e) {}
+})();
+$("#lmOpenBtn").onclick = async () => {
+  setLmBanner(true, "กำลังเปิด LM Studio…");
+  try{
+    await api("/api/lm/open", {method:"POST"});
+    await api("/api/lm/start", {method:"POST"});
+  }catch(e){ setLmBanner(true, "เปิดไม่สำเร็จ: " + (e.message||e)); }
+  setTimeout(loadModels, 3000);
+};
+$("#lmRetryBtn").onclick = () => { setLmBanner(true, "กำลังตรวจสถานะ…"); loadModels(); };
+
+/* ---------- sources (left pane) ---------- */
+function scopeIds(){
+  return selectedSource ? [selectedSource] : [];
+}
+async function loadSources(){
+  const d = await api("/api/sources");
+  sources = d.sources;
+  if(selectedSource && !sources.some(s=>s.id===selectedSource)){
+    selectedSource = null;
+    lsDel("sel");
+  }
+  const list = $("#srcList");
+  list.innerHTML = "";
+  // FEAT 3: tag filter bar — รวม tags ทุก source (เฉพาะที่ปรากฏ)
+  const tagCounts = {};
+  for(const s of sources) for(const t of (s.tags||[])) tagCounts[t] = (tagCounts[t]||0)+1;
+  const bar = $("#tagFilterBar");
+  bar.innerHTML = "";
+  for(const [t, n] of Object.entries(tagCounts)){
+    const chip = document.createElement("span");
+    chip.className = "tf-chip" + (tagFilter.has(t) ? " on" : "");
+    chip.textContent = t + " " + n;
+    chip.onclick = ()=>{
+      if(tagFilter.has(t)) tagFilter.delete(t); else tagFilter.add(t);
+      loadSources();
+    };
+    bar.appendChild(chip);
+  }
+  // ตัด tag filter ที่ไม่มี source อีกแล้ว
+  for(const t of [...tagFilter]) if(!tagCounts[t]) tagFilter.delete(t);
+  const shown = tagFilter.size ? sources.filter(s => (s.tags||[]).some(t => tagFilter.has(t))) : sources;
+  $("#srcCount").textContent = (tagFilter.size ? shown.length + "/" : "") + sources.length + " แหล่ง";
+  // แสดงปุ่ม bulk-refetch เมื่อมีแหล่ง URL ที่อ่านไม่ได้
+  const nBad = sources.filter(s=>s.unreadable && s.type==="url").length;
+  $("#bulkRefetchBtn").style.display = nBad ? "" : "none";
+  $("#bulkRefetchBtn").title = "ดึงข้อมูลใหม่ " + nBad + " แหล่งที่อ่านไม่ได้ (⚠️)";
+  if(shown.length === 0){
+    list.innerHTML = tagFilter.size
+      ? '<div class="src-empty"><span class="big">🏷️</span>ไม่มีแหล่งตรงกับ tags ที่เลือก</div>'
+      : '<div class="src-empty"><span class="big">📚</span>ยังไม่มีแหล่งข้อมูล<br>เพิ่มด้านล่าง: ไฟล์ · ข้อความ · URL · YouTube · รูปภาพ · เสียง</div>';
+  }
+  for(const s of shown){
+    const card = document.createElement("div");
+    card.className = "src-card" + (s.id===selectedSource?" active":"");
+    const ico = s.type==="image" && s.image
+      ? '<div class="src-ico"><img src="'+s.image+'" alt=""></div>'
+      : '<div class="src-ico">'+(TYPE_ICO[s.type]||"📄")+'</div>';
+    const warn = s.unreadable
+      ? '<span class="src-warn" title="อ่านเนื้อหาไม่ได้ (ไฟล์ว่าง/ต้องล็อกอิน) — คลิกเพื่อเปิด หรือดึงใหม่จากปุ่ม ↻">⚠️</span>'
+      : "";
+    const tags = (s.tags&&s.tags.length)
+      ? '<div class="src-tags">'+s.tags.map(t=>'<span class="tag-chip'+(tagFilter.has(t)?" on":"")+'" data-tag="'+esc(t)+'">'+esc(t)+'</span>').join("")+'</div>'
+      : "";
+    card.innerHTML = ico +
+      '<div class="src-meta"><div class="src-name">'+esc(s.name)+warn+'</div>' +
+      '<div class="src-sub">'+(s.type==="youtube" ? "YouTube · " : "")+(s.duration ? Math.floor(s.duration/60)+" นาที · " : "")+fmtChars(s.chars)+(s.unreadable ? ' · <span style="color:#e05252">อ่านไม่ได้</span>' : '')+'</div>'+tags+'</div> ' +
+      '<button class="src-del" title="ลบ">🗑</button>';
+    card.onclick = (e)=>{
+      const chip = e.target.closest(".tag-chip");
+      if(chip){
+        const t = chip.getAttribute("data-tag");
+        if(tagFilter.has(t)) tagFilter.delete(t); else tagFilter.add(t);
+        loadSources();
+        return;
+      }
+      if(e.target.closest(".src-del")) return;
+      selectedSource = (selectedSource===s.id) ? null : s.id;
+      if(selectedSource) lsSet("sel", selectedSource); else lsDel("sel");
+      loadSources();
+    };
+    card.ondblclick = (e)=>{ if(!e.target.closest(".src-del")) openView(s); };
+    card.querySelector(".src-del").onclick = async (e)=>{
+      e.stopPropagation();
+      if(!confirm('ลบ "'+s.name+'" ?')) return;
+      await api("/api/sources/"+s.id, {method:"DELETE"});
+      if(selectedSource===s.id){ selectedSource = null; lsDel("sel"); }
+      toast("ลบแล้ว");
+      loadSources();
+    };
+    list.appendChild(card);
+  }
+  // export scope hint (right pane)
+  const sel = sources.find(s=>s.id===selectedSource);
+  $("#summarizeBtn").style.display = selectedSource ? "" : "none";
+}
+
+/* ---------- search (center pane tab) ---------- */
+async function doSearch(){
+  const q = $("#qInput").value.trim();
+  const list = $("#resList");
+  if(!q){
+    $("#resCount").textContent = "";
+    list.innerHTML = '<div class="search-empty"><span class="big">🔎</span>พิมพ์คำค้นหาเพื่อค้นหาข้ามทุกแหล่งข้อมูล</div>';
+    return;
+  }
+  $("#resCount").textContent = "กำลังค้นหา…";
+  try{
+    // FEAT 1: mode=hybrid (keyword + semantic) เมื่อเปิด toggle, ไม่เปิด = bm25 อย่างเดียว
+    const mode = $("#semChk") && $("#semChk").checked ? "hybrid" : "bm25";
+    const allProj = $("#allProjChk") && $("#allProjChk").checked;
+    const d = await api("/api/search?q=" + encodeURIComponent(q) + "&mode=" + mode + (allProj ? "&all_projects=1" : ""));
+    $("#resCount").textContent = d.results.length + " ผลลัพธ์" + (allProj ? " · 🗂 ข้ามโปรเจค" : "") + (d.semantic ? " · ✨ semantic" : "");
+    list.innerHTML = "";
+    if(d.results.length === 0){
+      list.innerHTML = '<div class="search-empty"><span class="big">🔍</span>ไม่เจอ "'+esc(q)+'"<br>ลองคำอื่น หรือถาม AI แทน</div>';
+      return;
+    }
+    for(const r of d.results){
+      const card = document.createElement("div");
+      card.className = "res-card";
+      const src = sources.find(s=>s.id===r.source_id);
+      const snippet = r.snippet || "";
+      const crossProj = !!(r.project_id && r.project_id !== currentProjectId);
+      const projName = r.project_name || r.project_id || "โปรเจคอื่น";
+      const projBadge = crossProj ? '<span class="res-proj" title="ผลนี้อยู่ในโปรเจค '+esc(projName)+' — คลิกเพื่อเปิดในโปรเจคนั้น">🗂 '+esc(projName)+'</span>' : "";
+      card.innerHTML =
+        '<div class="res-top"><span class="res-badge">'+(TYPE_ICO[r.source_type]||"📄")+' '+esc(r.source_name)+'</span>'+projBadge+(r.semantic ? '<span class="res-semantic">✨ ความหมาย</span>' : '')+
+        '<span class="res-src">'+ (src ? " · "+fmtChars(src.chars) : "") +'</span>'+
+        '<span class="res-score">score '+(r.score||0).toFixed(1)+'</span></div>'+
+        '<div class="res-text">'+hl(snippet, q)+'</div>'+
+        '<div class="res-actions">'+
+        (crossProj ? '<button class="mini-btn go-proj">🗂 เปิดในโปรเจค '+esc(projName)+'</button>' : "")+
+        '<button class="mini-btn ask-ai">💬 ถาม AI เกี่ยวกับเรื่องนี้</button>'+
+        '<button class="mini-btn open-src">📄 เปิดแหล่ง</button></div>';
+      // ผลข้ามโปรเจค: source ไม่มีใน `sources` ของโปรเจคปัจจุบัน → สลับ active project ก่อน (loadProjects
+      // จะ reset + loadSources ให้เอง) แล้วค่อยทำ action ที่ตั้งใจ
+      const runAfterSwitch = async (fn)=>{
+        try{
+          await switchProject(r.project_id);
+          const s2 = sources.find(s=>s.id===r.source_id);
+          if(s2) fn(s2); else toast("ไม่พบแหล่งข้อมูลนี้ในโปรเจคนั้นแล้ว (อาจถูกลบ)", true);
+        }catch(e){ toast(e.message, true); }
+      };
+      card.onclick = (e)=>{
+        const ask = e.target.closest(".ask-ai");
+        const open = e.target.closest(".open-src");
+        const go = e.target.closest(".go-proj");
+        if(crossProj){
+          if(go){ runAfterSwitch(()=>{ switchCenterTab("chat"); }); return; }
+          if(ask){
+            runAfterSwitch(s2=>{
+              selectedSource = s2.id; loadSources(); switchCenterTab("chat");
+              $("#chatInput").value = q + " — " + snippet.slice(0,140);
+              askAi();
+            });
+            return;
+          }
+          // เปิดแหล่ง (ปุ่ม หรือ คลิกตัวการ์ด)
+          runAfterSwitch(s2=>openView(s2, q));
+          return;
+        }
+        if(ask && src){
+          selectedSource = src.id;
+          loadSources();
+          switchCenterTab("chat");
+          $("#chatInput").value = q + " — " + snippet.slice(0,140);
+          askAi();
+          return;
+        }
+        if(open && src){ openView(src, q); return; }
+        if(src) openView(src, q);
+      };
+      list.appendChild(card);
+    }
+  }catch(e){
+    $("#resCount").textContent = "";
+    list.innerHTML = '<div class="search-empty"><span class="big">⚠️</span>'+esc(e.message)+'</div>';
+  }
+}
+$("#qInput").addEventListener("keydown", e=>{ if(e.key==="Enter") doSearch(); });
+// FEAT 1: semantic toggle — label click toggles checkbox (native) → change → update + search ใหม่
+$("#semChk").addEventListener("change", ()=>{
+  $("#semToggle").classList.toggle("on", $("#semChk").checked);
+  if($("#qInput").value.trim()) doSearch();
+});
+$("#semToggle").classList.toggle("on", $("#semChk").checked);
+// FEAT: ทุกโปรเจค toggle — เปลี่ยนแล้วค้นใหม่ทันทีถ้ามีคำค้น
+$("#allProjChk").addEventListener("change", ()=>{
+  $("#allProjToggle").classList.toggle("on", $("#allProjChk").checked);
+  if($("#qInput").value.trim()) doSearch();
+});
+$("#allProjToggle").classList.toggle("on", $("#allProjChk").checked);
+let searchTimer = null;
+$("#qInput").addEventListener("input", ()=>{ clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 500); });
+
+/* ---------- view source modal ---------- */
+async function openView(s, q="", cite=null){
+  $("#viewTitle").textContent = (TYPE_ICO[s.type]||"📄") + " " + s.name;
+  const vt = $("#viewText");
+  const vi = $("#viewImg");
+  const va = $("#viewAudio");
+  const vb = $("#viewBacklink");
+  vb.innerHTML = srcBacklink(s, cite);
+  _refetchTarget = (s && s.url) ? s.id : null;
+  va.style.display = "none"; va.removeAttribute("src"); va.load();
+  vt.innerHTML = "กำลังโหลด…";
+  vt.style.display = "";
+  vi.style.display = "none";
+  openModal("#ovView");
+  try{
+    const d = await api("/api/sources/"+s.id+"/text");
+    if(s.type === "audio" && s.audio){
+      va.src = s.audio;
+      va.style.display = "";
+      vt.style.display = "";
+      vt.innerHTML = '<div class="file-hint" style="margin-bottom:8px">🎧 ผลถอดเสียง (whisper local) — เล่นเสียงต้นฉบับด้านบน:</div>' + (cite ? renderWithCiteRange(d.text, cite) : hl(d.text, q));
+    } else {
+      vi.src = s.image || "";
+      vi.style.display = (s.type==="image" && s.image) ? "" : "none";
+      vt.style.display = "";
+      vt.innerHTML = s.type==="image"
+        ? '<div class="file-hint" style="margin-bottom:8px">🖼️ ผลวิเคราะห์รูปจาก AI (local):</div>' + esc(d.text)
+        : (cite ? renderWithCiteRange(d.text, cite) : hl(d.text, q));
+    }
+    // เลื่อนไปช่วงที่ AI อ้างถึง
+    const cr = vt.querySelector("#citeRange");
+    if(cr) setTimeout(()=>cr.scrollIntoView({block:"center", behavior:"smooth"}), 60);
+  }catch(e){
+    vt.innerHTML = esc(e.message);
+  }
+}
+
+/* ---------- add source modals ---------- */
+$("#btnText").onclick = ()=>{ $("#errText").textContent=""; $("#txtName").value=""; $("#txtContent").value=""; $("#txtTags").value=""; openModal("#ovText"); };
+$("#textSubmit").onclick = async ()=>{
+  const name = $("#txtName").value.trim();
+  const content = $("#txtContent").value.trim();
+  if(!name || !content){ $("#errText").textContent = "กรอกชื่อและเนื้อหาให้ครบ"; return; }
+  try{
+    await api("/api/sources", {method:"POST", body:{kind:"text", name, text: content, tags: parseTags($("#txtTags").value)}});
+    closeModals(); toast("เพิ่มแล้ว: " + name); loadSources();
+  }catch(e){ $("#errText").textContent = e.message; }
+};
+
+$("#btnUrl").onclick = ()=>{ $("#errUrl").textContent=""; $("#urlInput").value=""; $("#urlName").value=""; $("#urlTags").value=""; openModal("#ovUrl"); };
+$("#urlSubmit").onclick = async ()=>{
+  const url = $("#urlInput").value.trim();
+  if(!url){ $("#errUrl").textContent = "กรอก URL"; return; }
+  $("#errUrl").textContent = "กำลังดึงเนื้อหา…";
+  try{
+    const d = await api("/api/sources", {method:"POST", body:{kind:"url", url, name: $("#urlName").value.trim(), tags: parseTags($("#urlTags").value)}});
+    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources();
+  }catch(e){ $("#errUrl").textContent = e.message; }
+};
+
+$("#btnFile").onclick = ()=>{
+  $("#errFile").textContent="";
+  pendingFile = null;
+  $("#fileNames").textContent = "—";
+  $("#fileName").value = "";
+  $("#fileTags").value = "";
+  $("#fileSubmit").disabled = true;
+  openModal("#ovFile");
+};
+const fileInput = $("#fileInput");
+fileInput.onchange = ()=>setFiles(fileInput.files);
+function setFiles(files){
+  const arr = [...files];
+  if(arr.length===0) return;
+  $("#fileNames").innerHTML = arr.map(f=>esc(f.name)+" <span style=\"opacity:.6\">("+(f.size/1024).toFixed(0)+"KB)</span>").join("<br>");
+  pendingFile = arr.length===1 ? arr[0] : arr;
+  $("#fileSubmit").disabled = false;
+}
+const dz = $("#dropzone");
+dz.onclick = ()=>fileInput.click();
+dz.ondragover = e=>{ e.preventDefault(); dz.classList.add("over"); };
+dz.ondragleave = ()=>dz.classList.remove("over");
+dz.ondrop = e=>{ e.preventDefault(); dz.classList.remove("over"); setFiles(e.dataTransfer.files); };
+$("#fileSubmit").onclick = async ()=>{
+  if(!pendingFile) return;
+  const name = $("#fileName").value.trim();
+  const tagsStr = $("#fileTags").value;
+  if(Array.isArray(pendingFile)){
+    let ok = 0; let lastErr = "";
+    for(const f of pendingFile){
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("name", "");
+      fd.append("tags", tagsStr);
+      try{
+        await api("/api/sources", {method:"POST", body:fd, isForm:true});
+        ok++;
+      }catch(e){ lastErr = e.message; }
+    }
+    if(ok > 0){ closeModals(); toast("เพิ่มแล้ว " + ok + "/" + pendingFile.length + " ไฟล์"); loadSources(); }
+    else { $("#errFile").textContent = lastErr || "เพิ่มไฟล์ไม่สำเร็จ"; }
+    return;
+  }
+  const fd = new FormData();
+  fd.append("file", pendingFile);
+  fd.append("name", name);
+  fd.append("tags", tagsStr);
+  $("#errFile").textContent = "กำลังอ่านไฟล์… (PDF ใหญ่อาจใช้เวลานาที)";
+  try{
+    const d = await api("/api/sources", {method:"POST", body:fd, isForm:true});
+    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources();
+  }catch(e){ $("#errFile").textContent = e.message; }
+};
+
+/* ---------- YouTube ---------- */
+$("#btnYt").onclick = ()=>{ $("#errYt").textContent=""; $("#ytUrl").value=""; $("#ytName").value=""; $("#ytTags").value=""; openModal("#ovYt"); };
+$("#ytSubmit").onclick = async ()=>{
+  const url = $("#ytUrl").value.trim();
+  if(!url){ $("#errYt").textContent = "วางลิงก์ YouTube"; return; }
+  $("#errYt").textContent = "กำลังดึง transcript…";
+  try{
+    const d = await api("/api/sources", {method:"POST", body:{kind:"youtube", url, name: $("#ytName").value.trim(), tags: parseTags($("#ytTags").value)}});
+    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources();
+  }catch(e){ $("#errYt").textContent = e.message; }
+};
+
+/* ---------- Image (vision analysis via LM Studio local) ---------- */
+let pendingImage = null;
+$("#btnImg").onclick = ()=>{
+  $("#errImg").textContent="";
+  pendingImage = null;
+  $("#imgPrev").innerHTML = "— ยังไม่เลือกภาพ —";
+  $("#imgName").value = "";
+  $("#imgTags").value = "";
+  $("#imgSubmit").disabled = true;
+  openModal("#ovImg");
+};
+const imgInput = $("#imgInput");
+imgInput.onchange = ()=>setImg(imgInput.files[0]);
+function setImg(f){
+  if(!f) return;
+  pendingImage = f;
+  const url = URL.createObjectURL(f);
+  $("#imgPrev").innerHTML = '<img src="'+url+'" style="max-height:90px;border-radius:8px"> <span>'+esc(f.name)+" ("+(f.size/1024).toFixed(0)+"KB)</span>";
+  $("#imgSubmit").disabled = false;
+}
+const imgDz = $("#imgDz");
+imgDz.onclick = ()=>imgInput.click();
+imgDz.ondragover = e=>{ e.preventDefault(); imgDz.classList.add("over"); };
+imgDz.ondragleave = ()=>imgDz.classList.remove("over");
+imgDz.ondrop = e=>{ e.preventDefault(); imgDz.classList.remove("over"); setImg(e.dataTransfer.files[0]); };
+$("#imgSubmit").onclick = async ()=>{
+  if(!pendingImage) return;
+  const fd = new FormData();
+  fd.append("file", pendingImage);
+  fd.append("name", $("#imgName").value.trim());
+  fd.append("tags", $("#imgTags").value);
+  $("#errImg").textContent = "AI กำลังวิเคราะห์รูป… (30-90 วิ)";
+  try{
+    const d = await api("/api/sources", {method:"POST", body:fd, isForm:true});
+    closeModals(); toast("วิเคราะห์เสร็จ: " + d.source.name); loadSources();
+  }catch(e){ $("#errImg").textContent = e.message; }
+};
+
+/* ---------- Audio (transcription via faster-whisper local) ---------- */
+let pendingAudio = null;
+$("#btnAud").onclick = ()=>{
+  $("#errAud").textContent="";
+  pendingAudio = null;
+  $("#audPrev").innerHTML = "— ยังไม่เลือกไฟล์ —";
+  $("#audName").value = "";
+  $("#audTags").value = "";
+  $("#audSubmit").disabled = true;
+  openModal("#ovAud");
+};
+const audInput = $("#audInput");
+audInput.onchange = ()=>setAud(audInput.files[0]);
+function setAud(f){
+  if(!f) return;
+  pendingAudio = f;
+  $("#audPrev").innerHTML = '<span style="font-size:20px">🎧</span> <span>'+esc(f.name)+" ("+(f.size/1024/1024).toFixed(2)+"MB)</span>";
+  if(!$("#audName").value) $("#audName").value = f.name.replace(/\.[^.]+$/, "");
+  $("#audSubmit").disabled = false;
+}
+const audDz = $("#audDz");
+audDz.onclick = ()=>audInput.click();
+audDz.ondragover = e=>{ e.preventDefault(); audDz.classList.add("over"); };
+audDz.ondragleave = ()=>audDz.classList.remove("over");
+audDz.ondrop = e=>{ e.preventDefault(); audDz.classList.remove("over"); setAud(e.dataTransfer.files[0]); };
+$("#audSubmit").onclick = async ()=>{
+  if(!pendingAudio) return;
+  const fd = new FormData();
+  fd.append("file", pendingAudio);
+  fd.append("name", $("#audName").value.trim());
+  fd.append("tags", $("#audTags").value);
+  $("#errAud").textContent = "กำลังถอดเสียง… (ใช้เวลากับความยาวไฟล์ — ไฟล์ยาว 10 นาทีอาจใช้เวลา 1-3 นาที)";
+  try{
+    const d = await api("/api/sources", {method:"POST", body:fd, isForm:true});
+    closeModals(); toast("ถอดเสียงเสร็จ: " + d.source.name); loadSources();
+  }catch(e){ $("#errAud").textContent = e.message; }
+};
+
+/* ---------- chat (center pane) ---------- */
+function addMsg(role, text, imgData, cites, ts, mid){
+  const wrap = $("#chatMsgs");
+  const welcome = $("#chatWelcome");
+  if(welcome) welcome.remove();
+  const m = document.createElement("div");
+  m.className = "msg " + role;
+  if(mid) m.dataset.mid = mid;
+  if(cites && cites.length) try{ m.dataset.cites = JSON.stringify(cites); }catch(e){}
+  if(ts) m.dataset.ts = ts;
+  m.innerHTML = '<div class="msg-avatar">'+(role==="ai"?"🤖":"👤")+'</div><div class="msg-body"></div>';
+  const _mb = m.querySelector(".msg-body");
+  if(imgData) _mb.innerHTML += '<img class="cmp-in-msg" src="'+imgData+'" alt="รูปที่แนบ">';
+  _mb.innerHTML += text;
+  wrap.appendChild(m);
+  wrap.scrollTop = wrap.scrollHeight;
+  return m.querySelector(".msg-body");
+}
+function fmtMsgTime(ts){
+  if(!ts) return "";
+  try{ return "🕒 " + new Date(ts).toLocaleString("th-TH", {day:"numeric", month:"short", year:"2-digit", hour:"2-digit", minute:"2-digit"}); }catch(e){ return ""; }
+}
+function msgMetaRow(bodyEl){
+  // บรรทัดเดียวใต้ข้อความ: [คัดลอก] [☆] 🕒 เวลา — สร้างครั้งเดียว แล้วเติมได้
+  let row = bodyEl.querySelector(":scope > .msg-meta");
+  if(!row){
+    row = document.createElement("div");
+    row.className = "msg-meta";
+    bodyEl.appendChild(row);
+  }
+  return row;
+}
+function stampTime(bodyEl, ts){
+  if(!ts || !bodyEl) return;
+  const row = msgMetaRow(bodyEl);
+  const t = document.createElement("span");
+  t.className = "msg-time";
+  t.textContent = fmtMsgTime(ts);
+  row.appendChild(t);
+}
+function withCopyBtn(bodyEl, title){
+  const row = msgMetaRow(bodyEl);
+  const b = document.createElement("button");
+  b.className = "msg-copy";
+  b.title = title;
+  b.textContent = "⧉ คัดลอก";
+  row.prepend(b); // ปุ่มคัดลอกอยู่ซ้ายสุดของบรรทัด
+  return b;
+}
+function renderChat(text, cites){
+  const srcById = Object.fromEntries(sources.map(s=>[s.id, s]));
+  const cited = esc(text).replace(/\[(\d+)\]/g, (m, n)=>{
+    const c = (cites||[]).find(x=>x.n===+n);
+    if(!c) return m;
+    const src = srcById[c.source_id];
+    const t = 'เปิดดูแหล่งที่มา' + (src && src.url ? ' · ' + esc(src.url) : '');
+    return '<span class="cite-ref" data-cite="'+n+'" title="'+t+'" style="color:var(--accent);cursor:pointer;font-weight:700">['+n+']</span>';
+  });
+  let out = '<span class="msg-text">' + cited + '</span>';
+  if(cites && cites.length){
+    out += '<div class="cites">'+cites.map(c=>{
+      const src = srcById[c.source_id];
+      const label = src ? src.name : (c.name || c.source_name || "");
+      const link = src && src.url ? ' ↗' : '';
+      return '<button class="cite-chip" data-cite="'+c.n+'" title="กดเพื่อกลับไปเช็คแหล่งที่มา'+(src && src.url ? ' · เปิดต้นฉบับ: '+esc(src.url) : '')+'"><b>['+c.n+']</b> '+esc(label)+link+'</button>';
+    }).join("") + '</div>';
+  }
+  out += '<div class="msg-meta">'
+       + '<button class="msg-copy" data-copy title="คัดลอกคำตอบนี้">⧉ คัดลอก</button>'
+       + '<button class="msg-star" title="ปักหมุดคำตอบนี้เป็นสำคัญ (กดอีกครั้งเพื่อเอาออก)">☆</button>'
+       + '</div>';
+  return out;
+}
+let chatHistory = [];
+let chatRestored = false;
+let pinnedCollapsed = false; // section "⭐ คำตอบสำคัญ" — ย่อ/ขยาย (จำไว้ใน localStorage)
+try{ pinnedCollapsed = lsGet("pincollapsed", "0") === "1"; }catch(e){}
+let cmpFile = null, cmpDataUrl = null; // รูปที่แนบไว้เพื่อเทียบฐานข้อมูล
+async function initChatHistory(){
+  // Server-first: chat.json ในโฟลเดอร์โปรเจค (persistence + ต่อโปรเจค) — localStorage เป็น fallback
+  let fromServer = null;
+  try{
+    const d = await api("/api/chat/history");
+    fromServer = Array.isArray(d.messages) ? d.messages : [];
+  }catch(e){ fromServer = null; }
+  let fromLs = null;
+  try{ const v = JSON.parse(lsGet("chat", "[]")); if(Array.isArray(v)) fromLs = v; }catch(e){}
+  if(fromServer && fromServer.length){
+    chatHistory = fromServer;
+  }else if(fromLs && fromLs.length){
+    chatHistory = fromLs;
+    // migrate: localStorage มีของเก่าแต่ server ว่าง → push ขึ้น server ครั้งเดียว
+    saveChatHistory();
+  }else{
+    chatHistory = [];
+  }
+  chatRestored = true;
+}
+function saveChatHistory(){
+  const snap = chatHistory.slice(-100);
+  try{ lsSet("chat", JSON.stringify(snap)); }catch(e){}
+  api("/api/chat/history", {method:"POST", body:{messages: snap}}).catch(()=>{});
+}
+/* ---------- ⭐ ปักหมุดคำตอบ "สำคัญ" ----------
+   ใช้ id คงที่ต่อข้อความ (client สร้าง) เป็น key — pin ไม่หลุดแม้ chat
+   จะเกิน 100 ข้อความแล้วโดน trim; เก็บ pinned:true ใน chatHistory +
+   persist ผ่าน server (chat.json ในโฟลเดอร์โปรเจค) */
+function genMid(){
+  let n = 0;
+  try{ n = parseInt(lsGet("midseq", "0"), 10) || 0; }catch(e){}
+  n++;
+  try{ lsSet("midseq", String(n)); }catch(e){}
+  return "m" + Date.now().toString(36) + n.toString(36);
+}
+function findMsgByMid(mid){
+  if(!mid) return null;
+  for(let i = chatHistory.length - 1; i >= 0; i--){
+    const h = chatHistory[i];
+    if(h.id === mid) return h;
+  }
+  return null;
+}
+function syncPinUI(msgEl){
+  if(!msgEl) return;
+  const h = findMsgByMid(msgEl.dataset.mid);
+  const on = !!(h && h.pinned);
+  const btn = msgEl.querySelector(".msg-star");
+  if(btn){
+    btn.classList.toggle("on", on);
+    btn.textContent = on ? "★" : "☆";
+    btn.title = on ? "เอาออกจากรายการสำคัญ" : "ปักหมุดคำตอบนี้เป็นสำคัญ";
+  }
+  msgEl.classList.toggle("pinned", on);
+}
+function renderPinnedSec(){
+  const sec = $("#pinnedSec");
+  if(!sec) return;
+  const items = chatHistory.filter(h => h.role === "assistant" && h.pinned);
+  if(!items.length){ sec.style.display = "none"; return; }
+  sec.style.display = "";
+  $("#pinCount").textContent = items.length + " รายการ";
+  $("#pinList").style.display = pinnedCollapsed ? "none" : "";
+  $("#pinCaret").textContent = pinnedCollapsed ? "▶" : "▼";
+  $("#pinList").innerHTML = items.map(h => {
+    const txt = (h.content || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const prev = txt ? txt.slice(0, 140) : "(ข้อความเปล่า)";
+    const t = h.ts ? fmtMsgTime(h.ts) : "";
+    return '<button class="pin-item" data-mid="'+(h.id||"")+'" title="คลิกเพื่อเลื่อนไปยังคำตอบนี้">'
+      + '<span class="pi-star">⭐</span>'
+      + '<span class="pi-txt">'+esc(prev)+'</span>'
+      + (t ? '<span class="pi-time">'+esc(t)+'</span>' : '')
+      + '<span class="pi-copy" title="คัดลอกข้อความคำตอบนี้ (ไม่เลื่อนแชท)">⧉</span>'
+      + '<span class="pi-unpin" title="เอาออกจากรายการสำคัญ">✕</span>'
+      + '</button>';
+  }).join("");
+}
+function jumpToPinned(mid){
+  const el = mid ? $('#chatMsgs .msg[data-mid="'+mid+'"]') : null;
+  if(el){
+    if(el.style.display === "none"){
+      $("#chatSearchQ").value = "";
+      $("#chatSearchDate").value = "";
+      applyChatSearch();
+    }
+    el.scrollIntoView({behavior:"smooth", block:"center"});
+    el.classList.remove("msg-flash");
+    void el.offsetWidth;
+    el.classList.add("msg-flash");
+  }else{
+    const w = $("#chatMsgs");
+    if(w) w.scrollTop = w.scrollHeight;
+  }
+}
+function togglePin(mid){
+  const h = findMsgByMid(mid);
+  if(!h) return;
+  h.pinned = !h.pinned;
+  saveChatHistory();
+  const el = mid ? $('#chatMsgs .msg[data-mid="'+mid+'"]') : null;
+  if(el) syncPinUI(el);
+  renderPinnedSec();
+  toast(h.pinned ? "ปักหมุดเป็นคำตอบสำคัญแล้ว ⭐" : "เอาออกจากรายการสำคัญแล้ว");
+}
+function restoreChat(){
+  if(!chatHistory.length){ renderPinnedSec(); return; } // history ว่าง → section ⭐ ของโปรเจคเก่าต้องหาย
+  const w = $("#chatWelcome");
+  if(w) w.remove();
+  for(const h of chatHistory){
+    const isAi = h.role==="assistant";
+    const b = addMsg(isAi ? "ai" : "user",
+      isAi ? renderChat(h.content, h.cites||null) : esc(h.content),
+      null, isAi ? (h.cites||null) : null, h.ts, h.id||null);
+    if(!isAi) withCopyBtn(b, "คัดลอกคำถามนี้");
+    stampTime(b, h.ts);
+    if(isAi) syncPinUI(b.closest(".msg"));
+  }
+  renderPinnedSec();
+}
+function cmpFormBody(text, hist){
+  const fd = new FormData();
+  fd.append("file", cmpFile);
+  fd.append("message", text);
+  fd.append("model", $("#modelSel").value);
+  const ids = scopeIds();
+  if(ids.length) fd.append("source_ids", ids.join(","));
+  fd.append("history", JSON.stringify(hist));
+  return fd;
+}
+async function askAi(text, mode){
+  const cmpQ = $("#cmpQuestion");
+  if(!text) text = ($("#chatInput").value || "").trim();
+  if(!text && cmpQ) text = cmpQ.value.trim();
+  const withImage = !!(cmpFile && cmpDataUrl);
+  if(chatBusy || (!withImage && !text)) return;
+  if(!text) text = "รูปนี้คืออะไร? เทียบกับข้อมูลที่มีในโปรเจคนี้ให้หน่อย";
+  if(!mode) mode = "chat";
+  const input = $("#chatInput");
+  input.value = "";
+  const cmpShot = withImage ? cmpDataUrl : null;
+  if(withImage && cmpQ) cmpQ.value = "";
+  // เก็บคำถามลง history ทันที (ก่อน AI ตอบ) — refresh ระหว่างที่ AI กำลังคิด
+  // (phase reasoning ยาว) คำถามจะไม่หาย; history ที่ส่งให้ server = snapshot
+  // ก่อนถาม (server จะ append message เอง → ไม่ซ้ำ)
+  const hist = chatHistory.slice(-10);
+  const nowTs = Date.now();
+  const userMid = genMid();
+  chatHistory.push({role: "user", content: text, ts: nowTs, id: userMid});
+  saveChatHistory();
+  const uBody = addMsg("user", esc(text), cmpShot, null, nowTs, userMid);
+  withCopyBtn(uBody, "คัดลอกคำถามนี้");
+  stampTime(uBody, nowTs);
+  const msgEl = addMsg("ai", '<span class="typing"></span>');
+  const chatBtn = $("#sendBtn");
+  chatBusy = true; chatBtn.disabled = true;
+  // Warmup: model ที่เลือกยังไม่อยู่ใน memory → แสดง "กำลังโหลดโมเดล" จนกว่า token แรก
+  const _wm = $("#modelSel").value;
+  if(_wm && lmLoaded.length && !lmLoaded.includes(_wm)) setWarmup(true, "กำลังโหลดโมเดล " + _wm + " ครั้งแรก… อาจใช้เวลาสักครู่");
+  // timeout + abort: ถ้า stream ไม่ส่งข้อมูลเลยเกิน 120s ให้ abort จริง (signal ต่อเข้า fetch)
+  // ไม่ให้ปุ่มส่งค้าง disabled ถาวรอีก
+  const ac = new AbortController();
+  let lastActive = Date.now();
+  const tick = setInterval(() => {
+    if (Date.now() - lastActive > 120000) { try{ ac.abort(); }catch(_){} }
+  }, 5000);
+  let acc = "";
+  let curCites = [];
+  const body = {message: text, model: $("#modelSel").value, source_ids: scopeIds(), mode, history: hist};
+  if(mode === "summarize"){ body.source_id = selectedSource; }
+  try{
+    await api(withImage ? "/api/image-compare" : "/api/chat/stream",
+      {method:"POST", body: withImage ? cmpFormBody(text, hist) : body, signal: ac.signal}, async (d) => {
+      lastActive = Date.now();
+      if (d.t){ setWarmup(false); acc += d.t; }
+      if (d.error) throw new Error(d.error);
+      if (d.status === "ocr_done") msgEl.innerHTML = "🔍 อ่านรูปเสร็จ (" + d.chars + " ตัวอักษร) — กำลังเปรียบเทียบกับฐานข้อมูล…";
+      if (Array.isArray(d.c)) curCites = d.c;
+      if (d.done) {
+        curCites = d.cites || d.c || [];
+        const fin = d.text || acc;
+        acc = fin;
+      }
+      lastCites = curCites;
+      const full = acc;
+      msgEl.innerHTML = renderChat(full, curCites);
+      $("#chatMsgs").scrollTop = $("#chatMsgs").scrollHeight;
+    });
+    if(!acc) msgEl.innerHTML = '<span class="err">AI ไม่ได้ตอบอะไร (ตรวจสอบ LM Studio)</span>';
+    if(acc){
+      // คำถามถูกเก็บตอน send แล้ว → push เฉพาะคำตอบ (+ เวลาตอบ + id คงที่สำหรับปักหมุด)
+      const aiTs = Date.now();
+      const aiMid = genMid();
+      chatHistory.push({role:"assistant", content:acc, cites: curCites || [], ts: aiTs, id: aiMid});
+      saveChatHistory();
+      const _mw = msgEl.closest(".msg");
+      if(_mw){ _mw.dataset.ts = aiTs; _mw.dataset.mid = aiMid; syncPinUI(_mw); }
+      stampTime(msgEl, aiTs);
+    }
+    // suggestions (brainstorms) after normal chat
+    if(mode === "chat" && acc){
+      try{
+        const sug = await api("/api/chat/suggestions", {method:"POST", body:{message: text, answer: acc, model: $("#modelSel").value, source_ids: scopeIds()}});
+        if(sug.suggestions && sug.suggestions.length){
+          const box = document.createElement("div");
+          box.className = "suggest-box";
+          box.innerHTML = '<span class="lbl">💡 คำถาม/ไอเดียต่อยอด</span>' +
+            sug.suggestions.map(s=>'<button class="suggest-chip">'+esc(s)+'</button>').join("");
+          box.querySelectorAll(".suggest-chip").forEach(ch=>ch.onclick = ()=>{ input.value = ch.textContent; askAi(); });
+          msgEl.parentNode.after(box);
+        }
+      }catch(e){}
+    }
+  }catch(e){
+    const m = (e && e.name === "AbortError") ? "AI ค้างนานเกิน 2 นาที — ยกเลิกคำขอนี้แล้ว (ตรวจ LM Studio หน่อย)" : (e && e.message) || "เกิดข้อผิดพลาด";
+    msgEl.innerHTML = '<span class="err">⚠️ ' + esc(m) + '</span>';
+  }
+  clearInterval(tick);
+  setWarmup(false);
+  if(withImage) clearCmp();
+  chatBusy = false; chatBtn.disabled = false;
+  input.focus();
+}
+$("#sendBtn").onclick = ()=>{ askAi(); };
+
+/* ---------- image compare: อัปรูป → ถาม AI เทียบฐานข้อมูล (OCR + LM Studio ในเครื่อง) ---------- */
+function clearCmp(){
+  cmpFile = null; cmpDataUrl = null;
+  $("#cmpFile").value = "";
+  $("#cmpBar").classList.add("hidden");
+  const cb = $("#camBtn"); if(cb) cb.classList.remove("on");
+}
+function cmpLoadFile(file){
+  if(!file) return;
+  if(!file.type || !file.type.startsWith("image/")){ toast("เลือกไฟล์รูปเท่านั้น", true); return; }
+  if(file.size > 20*1024*1024){ toast("รูปใหญ่เกิน 20MB", true); return; }
+  const rd = new FileReader();
+  rd.onload = ()=>{
+    cmpFile = file; cmpDataUrl = rd.result;
+    $("#cmpThumb").src = rd.result;
+    $("#cmpName").textContent = file.name;
+    $("#cmpBar").classList.remove("hidden");
+    const cb = $("#camBtn"); if(cb) cb.classList.add("on");
+    $("#cmpQuestion").focus();
+  };
+  rd.readAsDataURL(file);
+}
+$("#camBtn").onclick = ()=>{ if(!chatBusy) $("#cmpFile").click(); };
+$("#cmpFile").addEventListener("change", e=>cmpLoadFile(e.target.files[0]));
+$("#cmpX").onclick = clearCmp;
+$("#cmpQuestion").addEventListener("keydown", e=>{
+  if(e.key === "Enter"){ e.preventDefault(); askAi(); }
+});
+/* ---------- section ⭐ คำตอบสำคัญ: ย่อ/ขยาย + click = jump + ✕ = unpin ---------- */
+$("#pinnedHead").addEventListener("click", ()=>{
+  pinnedCollapsed = !pinnedCollapsed;
+  try{ lsSet("pincollapsed", pinnedCollapsed ? "1" : "0"); }catch(e){}
+  renderPinnedSec();
+});
+$("#pinList").addEventListener("click", (e)=>{
+  const item = e.target.closest(".pin-item");
+  if(!item) return;
+  const mid = item.dataset.mid;
+  const copy = e.target.closest(".pi-copy");
+  if(copy){
+    const h = findMsgByMid(mid);
+    const plain = h ? (h.content||"").replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim() : "";
+    if(plain) navigator.clipboard.writeText(plain)
+      .then(()=>{ copy.textContent="✓"; setTimeout(()=>copy.textContent="⧉",1200); toast("คัดลอกคำตอบแล้ว"); })
+      .catch(()=>toast("คัดลอกไม่สำเร็จ", true));
+    return;
+  }
+  if(e.target.closest(".pi-unpin")){ togglePin(mid); return; }
+  jumpToPinned(mid);
+});
+$("#clearChat").onclick = ()=>{
+  $("#chatMsgs").innerHTML = '<div class="chat-welcome" id="chatWelcome"><span class="big">💬</span>ล้างแล้ว — ถามใหม่ได้เลย<br><span class="tip" data-q="สรุปแหล่งข้อมูลให้หน่อย">📝 สรุปแหล่งข้อมูลที่เลือก</span></div>';
+  bindTips();
+  chatHistory = [];
+  lsDel("chat");
+  api("/api/chat/history", {method:"DELETE"}).catch(()=>{});
+  renderPinnedSec();
+};
+
+/* ---------- ค้นหาในแชท: คำ + วันที่ (ถาม/ตอบ) ---------- */
+function chatMsgLocalDate(ts){
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2,"0");
+  return d.getFullYear() + "-" + p(d.getMonth()+1) + "-" + p(d.getDate());
+}
+function applyChatSearch(){
+  const q = ($("#chatSearchQ").value || "").trim().toLowerCase();
+  const dt = $("#chatSearchDate").value; // YYYY-MM-DD หรือ ""
+  const cnt = $("#chatSearchCount");
+  const msgs = $$("#chatMsgs .msg");
+  const w = $("#chatWelcome");
+  if(w) w.style.display = (q || dt) ? "none" : "";
+  if(!q && !dt){
+    cnt.textContent = ""; cnt.className = "cnt";
+    msgs.forEach(m => m.style.display = "");
+    return;
+  }
+  let n = 0, nPin = 0;
+  msgs.forEach(m => {
+    const txt = (m.innerText || "").toLowerCase();
+    const hitQ = !q || txt.includes(q);
+    const hitD = !dt || (m.dataset.ts && chatMsgLocalDate(+m.dataset.ts) === dt);
+    const ok = hitQ && hitD;
+    m.style.display = ok ? "" : "none";
+    if(ok){ n++; if(m.classList.contains("pinned")) nPin++; }
+  });
+  cnt.textContent = "พบ " + n + " ข้อความ" + (nPin ? " · ⭐ " + nPin + " สำคัญ" : "");
+  cnt.className = "cnt " + (n ? "ok" : "none");
+}
+$("#chatSearchQ").addEventListener("input", applyChatSearch);
+$("#chatSearchDate").addEventListener("input", applyChatSearch);
+$("#chatSearchClear").addEventListener("click", ()=>{
+  $("#chatSearchQ").value = ""; $("#chatSearchDate").value = "";
+  applyChatSearch();
+  $("#chatSearchQ").focus();
+});
+$("#exportChatBtn").onclick = async ()=>{
+  try{
+    const r = await fetch("/api/chat/export?format=md");
+    if(!r.ok){ let msg="ส่งออกบทสนทนาไม่สำเร็จ"; try{ const j=await r.json(); msg=j.error||msg; }catch(e){} throw new Error(msg); }
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition")||"";
+    const fm = disp.match(/filename="?([^";]+)/);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (fm && fm[1]) ? fm[1] : "searchbook-chat.md";
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    toast("ส่งออกบทสนทนาเป็น Markdown แล้ว");
+  }catch(e){ toast(e.message, true); }
+};
+function bindTips(){
+  $$("#chatWelcome .tip").forEach(t=>t.onclick = ()=>{
+    if(t.dataset.cmp){ $("#cmpFile").click(); return; }
+    $("#chatInput").value = t.dataset.q; askAi();
+  });
+}
+bindTips();
+const chatInputEl = $("#chatInput");
+function autoGrow(){ chatInputEl.style.height="auto"; chatInputEl.style.height = Math.min(chatInputEl.scrollHeight,120)+"px"; }
+chatInputEl.addEventListener("input", autoGrow);
+chatInputEl.addEventListener("keydown", e=>{
+  if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); askAi(); }
+});
+$("#summarizeBtn").onclick = ()=>askAi("สรุปแหล่งข้อมูลนี้ให้ครบทุกประเด็น พร้อมตัวเลขสำคัญ", "summarize");
+
+// cite chips → open source (link กลับไปเช็ค source เดิม — cites ต่อข้อความ)
+let lastCites = [];
+$("#chatMsgs").addEventListener("click", (e)=>{
+  // ⭐ ปักหมุด / เอาออกจากรายการสำคัญ
+  const star = e.target.closest(".msg-star");
+  if(star){
+    const mw = star.closest(".msg");
+    if(mw && mw.dataset.mid) togglePin(mw.dataset.mid);
+    return;
+  }
+  const cp = e.target.closest(".msg-copy");
+  if(cp){
+    const mb = cp.closest(".msg-body");
+    if(!mb) return;
+    const tb = mb.querySelector(".msg-text");
+    let txt;
+    if(tb) txt = tb.innerText;
+    else {
+      const clone = mb.cloneNode(true);
+      clone.querySelectorAll(".msg-copy, img, .msg-time").forEach(x=>x.remove());
+      txt = clone.innerText.trim();
+    }
+    navigator.clipboard.writeText(txt)
+      .then(()=>{ cp.textContent = "✓ คัดลอกแล้ว"; setTimeout(()=>{ cp.textContent = "⧉ คัดลอก"; }, 1400); })
+      .catch(()=>toast("คัดลอกไม่สำเร็จ", true));
+    return;
+  }
+  const chip = e.target.closest(".cite-chip, .cite-ref");
+  if(!chip) return;
+  const n = +chip.dataset.cite;
+  const msg = chip.closest(".msg");
+  let cites = [];
+  if(msg && msg.dataset.cites){ try{ cites = JSON.parse(msg.dataset.cites); }catch(_){} }
+  if(!cites.length) cites = lastCites;
+  const cite = cites.find(c=>c.n===n);
+  if(!cite) return;
+  const src = sources.find(s=>s.id===cite.source_id);
+  if(!src){
+    // โหลด sources ใหม่ (อาจสลับโปรเจคหลัง refresh แล้ว sources ค้าง)
+    loadSources().then(()=>{
+      const s2 = sources.find(s=>s.id===cite.source_id);
+      if(s2) openView(s2, "", cite); else toast("ไม่พบแหล่งข้อมูลนี้แล้ว (อาจถูกลบ)", true);
+    }).catch(()=>toast("โหลดแหล่งข้อมูลไม่ได้", true));
+    return;
+  }
+  openView(src, "", cite);
+});
+
+/* ---------- project switcher (topbar) ---------- */
+const CHAT_WELCOME_HTML = '<div class="chat-welcome" id="chatWelcome"><span class="big">💬</span>ถามคำถาม แล้ว AI จะตอบจากแหล่งข้อมูลของคุณ<br>พร้อมอ้างอิง [1] [2] — คลิกอ้างอิงเพื่อเปิดดูเนื้อหาต้นฉบับ<span class="tip" data-q="สรุปแหล่งข้อมูลให้หน่อย">📝 สรุปแหล่งข้อมูลที่เลือก</span><span class="tip" data-q="แหล่งข้อมูลเหล่านี้เกี่ยวกับอะไร?">🤔 แหล่งข้อมูลเหล่านี้เกี่ยวกับอะไร?</span></div>';
+
+async function loadProjects(){
+  try{
+    const d = await api("/api/projects");
+    projects = d.projects || [];
+  }catch(e){
+    projects = [];
+  }
+  const active = projects.find(p=>p.active) || projects[0] || null;
+  const changed = currentProjectId !== (active ? active.id : null);
+  if(active){ currentProjectId = active.id; }
+  renderProjList();
+  if(changed){
+    // สลับโปรเจค (หรือ init) — รีเซ็ต state ทุกอย่างให้ชี้ที่โปรเจคใหม่
+    selectedSource = lsGet("sel", null);
+    $("#chatMsgs").innerHTML = CHAT_WELCOME_HTML;
+    bindTips();
+    renderPinnedSec(); // section ⭐ ของโปรเจคเก่าต้องหาย (history ยังว่างจน restoreChat)
+    $("#srcList").innerHTML = "";
+    loadSources();
+    loadNotes();
+    initChatHistory().then(restoreChat);
+  }
+}
+
+function renderProjList(){
+  const list = $("#projList");
+  $("#projCount").textContent = projects.length ? projects.length + " โปรเจค" : "";
+  list.innerHTML = projects.map(p => {
+    const pinPart = (p.n_pinned ? " · ⭐ " + p.n_pinned + " สำคัญ" : "");
+    const meta = (p.n_sources ? p.n_sources + " แหล่งข้อมูล" : "ยังไม่มีแหล่งข้อมูล") + pinPart + (p.active ? " · กำลังใช้งาน" : "");
+    const canDel = projects.length > 1;
+    return '<div class="proj-row' + (p.id===currentProjectId ? " active" : "") + '" data-pid="' + esc(p.id) + '">' +
+      '<div class="pr-top"><span class="pr-name">' + esc(p.name) + '</span>' +
+      (p.active ? '<span class="pr-badge">●</span>' : "") +
+      '<button class="pr-exp" data-exp="' + esc(p.id) + '" title="ส่งออกโปรเจค (zip — sources, notes, chat, ไฟล์)">📤</button>' +
+      (canDel ? '<button class="pr-del" data-del="' + esc(p.id) + '" title="ลบโปรเจคนี้">🗑</button>' : "") +
+      '</div>' +
+      '<div class="pr-meta">' + esc(meta) + '</div></div>';
+  }).join("") + (projects.length
+    ? '<button class="proj-new-btn" data-new="1">＋ สร้างโปรเจคใหม่</button>'
+    : '<div class="proj-empty">ยังไม่มีโปรเจค<br>กด ＋ เพื่อสร้างโปรเจคแรก</div><button class="proj-new-btn" data-new="1">＋ สร้างโปรเจคแรก</button>');
+  list.querySelectorAll(".proj-row").forEach(row=>{
+    row.onclick = (e)=>{
+      const ex = e.target.closest(".pr-exp");
+      if(ex){ e.stopPropagation(); exportProject(ex.dataset.exp); return; }
+      const del = e.target.closest(".pr-del");
+      if(del){ e.stopPropagation(); deleteProject(del.dataset.del); return; }
+      const pid = row.dataset.pid;
+      if(pid === currentProjectId) return;
+      switchProject(pid);
+    };
+  });
+  const nb = list.querySelector("[data-new]");
+  if(nb) nb.onclick = openNewProject;
+}
+
+$("#projNewBtn").onclick = openNewProject;
+
+async function switchProject(pid){
+  try{
+    await api("/api/projects/activate", {method:"POST", body:{id: pid}});
+    await loadProjects();
+    toast("สลับไปโปรเจค " + (projects.find(p=>p.id===pid)||{}).name);
+  }catch(e){
+    toast("สลับโปรเจคไม่ได้: " + e.message, true);
+  }
+}
+
+let delProjPending = null;
+function deleteProject(pid){
+  const p = projects.find(x=>x.id===pid);
+  if(!p) return;
+  delProjPending = pid;
+  $("#delProjName").textContent = p.name;
+  $("#delProjMeta").textContent = (p.n_sources ? p.n_sources + " แหล่งข้อมูล" : "ยังไม่มีแหล่งข้อมูล") + (p.n_notes ? " · " + p.n_notes + " notes" : "") + (p.active ? " · โปรเจคที่ใช้งานอยู่" : "");
+  $("#errDelProj").textContent = "";
+  openModal("#ovDelProj");
+}
+
+$("#delProjConfirm").onclick = async ()=>{
+  if(!delProjPending) return;
+  const pid = delProjPending;
+  delProjPending = null;
+  const btn = $("#delProjConfirm");
+  btn.disabled = true;
+  try{
+    const d = await api("/api/projects/" + pid, {method:"DELETE"});
+    closeModals();
+    await loadProjects();
+    toast("ลบโปรเจคแล้ว" + (d.active ? " — สลับไปโปรเจคแรก" : ""));
+  }catch(e){
+    $("#errDelProj").textContent = e.message;
+  }finally{
+    btn.disabled = false;
+  }
+};
+
+/* ---------- 📤 Export โปรเจคทั้งตัว (zip) ---------- */
+async function exportProject(pid){
+  const p = projects.find(x=>x.id===pid);
+  try{
+    const r = await fetch("/api/projects/" + pid + "/export");
+    if(!r.ok){ let msg="ส่งออกโปรเจคไม่สำเร็จ"; try{ const j=await r.json(); msg=j.error||msg; }catch(e){} throw new Error(msg); }
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition")||"";
+    const fm = disp.match(/filename="?([^";]+)/);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (fm && fm[1]) ? fm[1] : "searchbook-project.zip";
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    toast("ส่งออกโปรเจค " + (p ? p.name : "") + " (zip) แล้ว");
+  }catch(e){ toast(e.message, true); }
+}
+
+/* ---------- 💾 Backup / Restore ---------- */
+let backupSelected = null;
+function _renderBackups(list){
+  const box = $("#backupList");
+  backupSelected = null;
+  $("#backupRestoreBtn").style.display = "none";
+  $("#backupRestoreWarn").style.display = "none";
+  if(!list.length){ box.innerHTML = '<div style="font-size:12.5px;color:var(--muted)">ยังไม่มี backup — กด "สำรองตอนนี้" เพื่อสร้างไฟล์แรก</div>'; return; }
+  box.innerHTML = list.map(b =>
+    '<label style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;cursor:pointer;font-size:12.5px" data-bid="'+esc(b.id)+'">'+
+    '<input type="radio" name="bkSel" value="'+esc(b.id)+'" style="accent-color:var(--accent)">'+
+    '<span>📦 '+esc(b.id)+'</span>'+
+    '<span style="margin-left:auto;color:var(--muted);font-size:11.5px">'+esc(b.at)+' · '+b.size_mb+' MB</span>'+
+    '</label>'
+  ).join("");
+  box.querySelectorAll("label[data-bid]").forEach(lb => {
+    lb.onclick = () => {
+      const r = lb.querySelector("input");
+      r.checked = true;
+      backupSelected = r.value;
+      $("#backupRestoreBtn").style.display = "";
+      $("#backupRestoreWarn").style.display = "";
+    };
+  });
+}
+async function _loadBackups(){
+  try{
+    const d = await api("/api/backup");
+    _renderBackups(d.backups || []);
+  }catch(e){ toast("โหลด backup ไม่สำเร็จ: " + e.message, true); }
+}
+$("#backupBtn").onclick = () => { openModal("#ovBackup"); _loadBackups(); };
+
+/* ── นาฬิกาบอกเวลา (มุมขวาบน) ── */
+function _clockTick(){
+  const now = new Date();
+  try{
+    $("#clockTime").textContent = now.toLocaleTimeString("th-TH", {hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false});
+    $("#clockDate").textContent = now.toLocaleDateString("th-TH", {weekday:"short", day:"numeric", month:"short", year:"numeric"});
+  }catch(e){ /* locale fallback: ignore */ }
+}
+_clockTick();
+setInterval(_clockTick, 1000);
+
+$("#backupNowBtn").onclick = async () => {
+  const btn = $("#backupNowBtn");
+  btn.disabled = true;
+  $("#errBackup").textContent = "";
+  try{
+    const d = await api("/api/backup", {method:"POST"});
+    toast("สำรองข้อมูลแล้ว: " + (d.id || "เสร็จสิ้น"));
+    await _loadBackups();
+  }catch(e){ $("#errBackup").textContent = e.message; }
+  finally{ btn.disabled = false; }
+};
+$("#backupRestoreBtn").onclick = async () => {
+  if(!backupSelected) return;
+  const ok = confirm("⚠️ กู้คืนจาก " + backupSelected + " ?\n\nข้อมูลปัจจุบันทั้งหมดจะถูกแทนที่ (ระบบจะสร้าง backup ของสถานะปัจจุบันให้อัตโนมัติก่อนกู้คืน)");
+  if(!ok) return;
+  const btn = $("#backupRestoreBtn");
+  btn.disabled = true;
+  $("#errBackup").textContent = "";
+  try{
+    const d = await api("/api/restore", {method:"POST", body: {id: backupSelected}});
+    toast("กู้คืนข้อมูลแล้ว — กำลังโหลดข้อมูลใหม่…");
+    setTimeout(() => location.reload(), 900);
+  }catch(e){
+    $("#errBackup").textContent = e.message;
+    btn.disabled = false;
+  }
+};
+
+function openNewProject(){
+  $("#projName").value = "";
+  $("#errProj").textContent = "";
+  openModal("#ovProj");
+  setTimeout(()=>$("#projName").focus(), 50);
+}
+
+$("#projCreate").onclick = async ()=>{
+  const name = $("#projName").value.trim();
+  if(!name){ $("#errProj").textContent = "ใส่ชื่อโปรเจคก่อน"; return; }
+  try{
+    const d = await api("/api/projects", {method:"POST", body:{name}});
+    closeModals();
+    await loadProjects();
+    toast("สร้างโปรเจคแล้ว: " + (d.project||{}).name);
+  }catch(e){
+    $("#errProj").textContent = e.message;
+  }
+};
+$("#projName").addEventListener("keydown", (e)=>{ if(e.key === "Enter") $("#projCreate").click(); });
+
+/* ══════════ PIP Calculator ══════════ */
+const calc = { cur: "0", acc: null, op: null, fresh: true };
+let _calcLastExpr = "";
+
+function _calcEval(a, b, op){
+  switch(op){
+    case "+": return a + b;
+    case "-": return a - b;
+    case "*": return a * b;
+    case "/": return b === 0 ? NaN : a / b;
+  }
+  return NaN;
+}
+function _fmtNum(n){
+  if(!isFinite(n)) return "÷0 ไม่ได้";
+  if(Math.abs(n) < 1e-10) n = 0;
+  let s = String(parseFloat(n.toPrecision(12)));
+  if(s.replace(/[-.]/g, "").length > 14) s = n.toExponential(6);
+  return s;
+}
+function _calcRender(){
+  const main = $("#calcMain"), expr = $("#calcExpr");
+  main.textContent = calc.cur;
+  main.style.fontSize = calc.cur.length > 14 ? "19px" : (calc.cur.length > 10 ? "22px" : "26px");
+  const OPS = {"+":"+","-":"−","*":"×","/":"÷"};
+  if(_calcLastExpr){ expr.textContent = _calcLastExpr; }
+  else if(calc.op && !calc.fresh){ expr.textContent = `${_fmtNum(calc.acc)} ${OPS[calc.op]}`; }
+  else if(calc.op){ expr.textContent = _fmtNum(calc.acc); }
+  else expr.textContent = "";
+  const btn = $("#calcPipBtn");
+  const open = $("#calcPip").classList.contains("open");
+  btn.classList.toggle("on", open);
+  btn.textContent = open ? "✕" : "🧮";
+  btn.title = open ? "ปิดเครื่องคิดเลข" : "เปิดเครื่องคิดเลข";
+}
+function _calcKey(k){
+  if(k >= "0" && k <= "9"){
+    if(calc.fresh){ calc.cur = k; calc.fresh = false; }
+    else calc.cur = (calc.cur === "0" ? k : calc.cur + k);
+  } else if(k === "."){
+    if(calc.fresh){ calc.cur = "0."; calc.fresh = false; }
+    else if(!calc.cur.includes(".")) calc.cur += ".";
+  } else if(k === "+"){
+    if(calc.op && !calc.fresh){ calc.acc = _calcEval(calc.acc, parseFloat(calc.cur), calc.op); calc.cur = _fmtNum(calc.acc); }
+    else if(calc.acc === null){ calc.acc = parseFloat(calc.cur); }
+    calc.op = "+"; calc.fresh = true;
+  } else if(k === "-" || k === "*" || k === "/"){
+    if(calc.op && !calc.fresh){ calc.acc = _calcEval(calc.acc, parseFloat(calc.cur), calc.op); calc.cur = _fmtNum(calc.acc); }
+    else if(calc.acc === null){ calc.acc = parseFloat(calc.cur); }
+    calc.op = k; calc.fresh = true;
+  } else if(k === "="){
+    if(calc.op){
+      const b = parseFloat(calc.cur), a = calc.acc;
+      const OPS = {"+":"+","-":"−","*":"×","/":"÷"};
+      _calcLastExpr = `${_fmtNum(a)} ${OPS[calc.op]} ${_fmtNum(b)} =`;
+      calc.cur = _fmtNum(_calcEval(a, b, calc.op));
+      calc.acc = null;
+      calc.op = null; calc.fresh = true;
+      _calcRender();
+      return;
+    }
+    _calcLastExpr = "";
+  } else if(k === "C"){
+    calc.cur = "0"; calc.acc = null; calc.op = null; calc.fresh = true;
+    _calcLastExpr = "";
+  } else if(k === "⌫"){
+    if(!calc.fresh) calc.cur = calc.cur.length > 1 ? calc.cur.slice(0, -1) : "0";
+  } else if(k === "±"){
+    calc.cur = calc.cur.startsWith("-") ? calc.cur.slice(1) : (calc.cur === "0" ? "0" : "-" + calc.cur);
+  } else if(k === "%"){
+    const base = calc.acc !== null ? calc.acc : 1;
+    calc.cur = _fmtNum(base * parseFloat(calc.cur) / 100);
+    calc.fresh = true;
+  }
+  _calcRender();
+}
+function _calcToggle(force){
+  const pip = $("#calcPip");
+  const open = typeof force === "boolean" ? force : !pip.classList.contains("open");
+  pip.classList.toggle("open", open);
+  _calcRender();
+}
+$("#calcPipBtn").onclick = () => _calcToggle();
+$("#calcClose").onclick = () => _calcToggle(false);
+$("#calcMin").onclick = () => {
+  const pip = $("#calcPip");
+  pip.classList.toggle("min");
+  try{ localStorage.setItem("sb-calc-min", pip.classList.contains("min") ? "1" : ""); }catch(e){}
+};
+$("#calcKeys").addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]");
+  if(b) _calcKey(b.dataset.k);
+});
+document.addEventListener("keydown", e => {
+  const pip = $("#calcPip");
+  if(!pip.classList.contains("open")) return;
+  const t = e.target;
+  if(t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  if(e.key === "Escape"){ _calcToggle(false); return; }
+  if(e.key >= "0" && e.key <= "9" || e.key === "." || e.key === "+" || e.key === "-" || e.key === "*" || e.key === "/" || e.key === "=" || e.key === "Enter" || e.key === "Backspace" || e.key === "%" || e.key === "c" || e.key === "C"){
+    e.preventDefault();
+    _calcKey(e.key === "Enter" ? "=" : (e.key === "Backspace" ? "⌫" : e.key));
+  }
+});
+/* drag by header */
+(() => {
+  const pip = $("#calcPip"), head = $("#calcHead");
+  let sx, sy, ox, oy, moved = false;
+  head.addEventListener("pointerdown", e => {
+    if(e.target.tagName === "BUTTON") return;
+    const r = pip.getBoundingClientRect();
+    sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top; moved = false;
+    pip.style.left = ox + "px"; pip.style.top = oy + "px";
+    pip.style.right = "auto"; pip.style.bottom = "auto";
+    pip.classList.add("dragging");
+    head.setPointerCapture(e.pointerId);
+  });
+  head.addEventListener("pointermove", e => {
+    if(!sx) return;
+    moved = true;
+    const w = pip.offsetWidth, h = pip.offsetHeight;
+    pip.style.left = Math.max(0, Math.min(window.innerWidth - w, ox + e.clientX - sx)) + "px";
+    pip.style.top = Math.max(0, Math.min(window.innerHeight - h, oy + e.clientY - sy)) + "px";
+  });
+  head.addEventListener("pointerup", e => {
+    pip.classList.remove("dragging");
+    if(moved){
+      const r = pip.getBoundingClientRect();
+      try{ localStorage.setItem("sb-calc-pos", JSON.stringify({x: r.left, y: r.top})); }catch(err){}
+    }
+    sx = null;
+  });
+  try{
+    const pos = JSON.parse(localStorage.getItem("sb-calc-pos") || "null");
+    if(pos){
+      // clamp เข้า viewport เสมอ — กันตำแหน่งที่เก็บไว้หลุดออกนอกจอ (pane resize)
+      const w = pip.offsetWidth || 246, h = pip.offsetHeight || 320;
+      const x = Math.max(0, Math.min(window.innerWidth - w, pos.x));
+      const y = Math.max(0, Math.min(window.innerHeight - h, pos.y));
+      pip.style.left = x + "px"; pip.style.top = y + "px";
+      pip.style.right = "auto"; pip.style.bottom = "auto";
+    }
+    if(localStorage.getItem("sb-calc-min") === "1") pip.classList.add("min");
+  }catch(e){}
+  // double-click header = รีเซ็ตตำแหน่ง + ยกเลิกย่อ
+  head.addEventListener("dblclick", () => {
+    pip.style.left = ""; pip.style.top = ""; pip.style.right = "18px"; pip.style.bottom = "18px";
+    pip.classList.remove("min");
+    try{ localStorage.removeItem("sb-calc-pos"); localStorage.removeItem("sb-calc-min"); }catch(e){}
+  });
+})();
+
+/* ---------- 📝 Notes PiP (โน้ตข้อมูลแบบง่าย — persist ต่อโปรเจค) ---------- */
+let notesCache = [];
+let _noteEditId = null;
+async function loadNotes(){
+  try{
+    const d = await api("/api/notes");
+    notesCache = d.notes || [];
+  }catch(e){
+    notesCache = [];
+  }
+  _renderNoteList();
+}
+function _noteCard(n){
+  const body = (n.content || "").replace(/\s+/g, " ");
+  const short = body.length > 120 ? body.slice(0, 120) + "…" : body;
+  return '<div class="note-card" data-nid="' + esc(n.id) + '">' +
+    '<div class="note-top"><span class="note-title">' + esc(n.title || short.slice(0, 40)) + '</span>' +
+    '<button class="note-del" data-ndel="' + esc(n.id) + '" title="ลบโน้ตนี้">🗑</button></div>' +
+    '<div class="note-date">' + esc(n.created_at || "") + '</div>' +
+    '<div class="note-content">' + esc(short) + '</div></div>';
+}
+function _renderNoteList(){
+  const list = $("#noteList");
+  if(!list) return;
+  list.innerHTML = notesCache.length
+    ? notesCache.map(_noteCard).join("")
+    : '<div class="note-empty">ยังไม่มีโน้ต<br>พิมพ์ด้านบนแล้วกด "บันทึกโน้ต"</div>';
+}
+function _noteEditUI(){
+  const editing = !!_noteEditId;
+  $("#noteSaveBtn").textContent = editing ? "บันทึกการแก้ไข" : "บันทึกโน้ต";
+  $("#noteCancelBtn").style.display = editing ? "" : "none";
+  $("#noteBody").placeholder = editing ? "แก้ไขโน้ต…" : "พิมพ์โน้ตข้อมูล… (บันทึกแยกตามโปรเจค)";
+}
+$("#noteList").addEventListener("click", e => {
+  const del = e.target.closest("[data-ndel]");
+  if(del){
+    e.stopPropagation();
+    _noteDel(del.dataset.ndel);
+    return;
+  }
+  const card = e.target.closest(".note-card");
+  if(card){
+    const n = notesCache.find(x => x.id === card.dataset.nid);
+    if(n){
+      _noteEditId = n.id;
+      $("#noteBody").value = n.content || "";
+      _noteEditUI();
+      $("#noteBody").focus();
+    }
+  }
+});
+async function _noteSave(){
+  const body = $("#noteBody").value.trim();
+  if(!body){ toast("โน้ตว่างเปล่า — พิมพ์อะไรก่อนนะ", true); return; }
+  const btn = $("#noteSaveBtn");
+  btn.disabled = true;
+  try{
+    if(_noteEditId){
+      await api("/api/notes/" + _noteEditId, {method:"PUT", body:{content: body}});
+      toast("บันทึกการแก้ไขแล้ว");
+    }else{
+      await api("/api/notes", {method:"POST", body:{content: body}});
+      toast("บันทึกโน้ตแล้ว");
+    }
+    $("#noteBody").value = "";
+    _noteEditId = null;
+    _noteEditUI();
+    await loadNotes();
+  }catch(e){
+    toast("บันทึกโน้ตไม่ได้: " + e.message, true);
+  }finally{
+    btn.disabled = false;
+  }
+}
+async function _noteDel(nid){
+  try{
+    await api("/api/notes/" + nid, {method:"DELETE"});
+    if(_noteEditId === nid){ _noteEditId = null; $("#noteBody").value = ""; _noteEditUI(); }
+    await loadNotes();
+    toast("ลบโน้ตแล้ว");
+  }catch(e){
+    toast("ลบโน้ตไม่ได้: " + e.message, true);
+  }
+}
+function _noteToggle(force){
+  const pip = $("#notePip");
+  const open = typeof force === "boolean" ? force : !pip.classList.contains("open");
+  pip.classList.toggle("open", open);
+  const btn = $("#notePipBtn");
+  btn.classList.toggle("on", open);
+  btn.textContent = open ? "✕" : "📝";
+  btn.title = open ? "ปิดโน้ต" : "เปิดโน้ตข้อมูล";
+  if(open) loadNotes();
+}
+$("#notePipBtn").onclick = () => _noteToggle();
+$("#noteClose").onclick = () => _noteToggle(false);
+$("#noteMin").onclick = () => {
+  const pip = $("#notePip");
+  pip.classList.toggle("min");
+  try{ localStorage.setItem("sb-note-min", pip.classList.contains("min") ? "1" : ""); }catch(e){}
+};
+$("#noteSaveBtn").onclick = _noteSave;
+$("#noteCancelBtn").onclick = () => {
+  _noteEditId = null;
+  $("#noteBody").value = "";
+  _noteEditUI();
+};
+document.addEventListener("keydown", e => {
+  const pip = $("#notePip");
+  if(!pip.classList.contains("open")) return;
+  const t = e.target;
+  if(t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  if(e.key === "Escape") _noteToggle(false);
+});
+/* drag by header + จำตำแหน่ง (เหมือนเครื่องคิดเลข) */
+(() => {
+  const pip = $("#notePip"), head = $("#noteHead");
+  let sx, sy, ox, oy, moved = false;
+  head.addEventListener("pointerdown", e => {
+    if(e.target.tagName === "BUTTON") return;
+    const r = pip.getBoundingClientRect();
+    sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top; moved = false;
+    pip.style.left = ox + "px"; pip.style.top = oy + "px";
+    pip.style.right = "auto"; pip.style.bottom = "auto";
+    pip.classList.add("dragging");
+    head.setPointerCapture(e.pointerId);
+  });
+  head.addEventListener("pointermove", e => {
+    if(!sx) return;
+    moved = true;
+    const w = pip.offsetWidth, h = pip.offsetHeight;
+    pip.style.left = Math.max(0, Math.min(window.innerWidth - w, ox + e.clientX - sx)) + "px";
+    pip.style.top = Math.max(0, Math.min(window.innerHeight - h, oy + e.clientY - sy)) + "px";
+  });
+  head.addEventListener("pointerup", () => {
+    pip.classList.remove("dragging");
+    if(moved){
+      const r = pip.getBoundingClientRect();
+      try{ localStorage.setItem("sb-note-pos", JSON.stringify({x: r.left, y: r.top})); }catch(err){}
+    }
+    sx = null;
+  });
+  try{
+    const pos = JSON.parse(localStorage.getItem("sb-note-pos") || "null");
+    if(pos){
+      const w = pip.offsetWidth || 300, h = pip.offsetHeight || 380;
+      pip.style.left = Math.max(0, Math.min(window.innerWidth - w, pos.x)) + "px";
+      pip.style.top = Math.max(0, Math.min(window.innerHeight - h, pos.y)) + "px";
+      pip.style.right = "auto"; pip.style.bottom = "auto";
+    }
+    if(localStorage.getItem("sb-note-min") === "1") pip.classList.add("min");
+  }catch(e){}
+  head.addEventListener("dblclick", () => {
+    pip.style.left = ""; pip.style.top = "";
+    pip.style.right = "18px"; pip.style.bottom = "18px";
+    pip.classList.remove("min");
+    try{ localStorage.removeItem("sb-note-pos"); localStorage.removeItem("sb-note-min"); }catch(e){}
+  });
+})();
+
+/* ---------- init ---------- */
+(async ()=>{
+  await loadProjects();
+})();
+
+</script>
+</body>
+</html>
