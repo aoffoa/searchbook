@@ -43,12 +43,13 @@ class SearchBookAPITest(unittest.TestCase):
 
         self.saved = {k: getattr(server, k) for k in (
             "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
-            "VERSION_FILE")}
+            "AUTH_JSON", "VERSION_FILE")}
         server.DATA = self.sandbox
         server.PROJECTS_DIR = self.projs
         server.PROJECTS_JSON = self.sandbox / "projects.json"
         server.ACTIVE_JSON = self.sandbox / "active.json"
         server.BACKUP_DIR = self.sandbox / "backups"
+        server.AUTH_JSON = self.sandbox / "auth.json"  # ไม่มี password → gate open (ไม่แตะ auth.json จริง)
         server.VERSION_FILE = self.sandbox / "VERSION"
         server.VERSION_FILE.write_text("1\n", encoding="utf-8")
 
@@ -406,12 +407,13 @@ class SearchBookEncryptionTest(unittest.TestCase):
         self.projs.mkdir(parents=True)
         self.saved = {k: getattr(server, k) for k in (
             "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
-            "VERSION_FILE")}
+            "AUTH_JSON", "VERSION_FILE")}
         server.DATA = self.sandbox
         server.PROJECTS_DIR = self.projs
         server.PROJECTS_JSON = self.sandbox / "projects.json"
         server.ACTIVE_JSON = self.sandbox / "active.json"
         server.BACKUP_DIR = self.sandbox / "backups"
+        server.AUTH_JSON = self.sandbox / "auth.json"  # ไม่มี password → gate open (ไม่แตะ auth.json จริง)
         server.VERSION_FILE = self.sandbox / "VERSION"
         server.VERSION_FILE.write_text("1\n", encoding="utf-8")
         self.saved_key = _cs.get_key()
