@@ -557,13 +557,14 @@ class SearchBookAuthTest(unittest.TestCase):
         self.projs.mkdir(parents=True)
         self.saved = {k: getattr(server, k) for k in (
             "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
-            "AUTH_JSON", "BIOM_KEY", "ENV_PATH", "_BIOM_CAPABLE_CACHE")}
+            "AUTH_JSON", "BIOM_KEY", "ENV_PATH", "AUDIT_JSON", "_BIOM_CAPABLE_CACHE")}
         server.DATA = self.sandbox
         server.PROJECTS_DIR = self.projs
         server.PROJECTS_JSON = self.sandbox / "projects.json"
         server.ACTIVE_JSON = self.sandbox / "active.json"
         server.BACKUP_DIR = self.sandbox / "backups"
         server.AUTH_JSON = self.sandbox / "auth.json"
+        server.AUDIT_JSON = self.sandbox / "audit.json"
         server.BIOM_KEY = self.sandbox / "biometric.key"
         server.ENV_PATH = self.sandbox / ".env"
         server._BIOM_CAPABLE_CACHE = [None, 0.0]
@@ -800,6 +801,132 @@ class SearchBookBiometricTest(SearchBookAuthTest):
         self.assertFalse(server.BIOM_KEY.exists())
         self.assertFalse(self._auth_doc().get("biom_pub"))
         self.assertFalse(self.c.get("/api/auth/biometric-status").get_json()["enrolled"])
+
+
+class SearchBookAuditHealthTest(SearchBookAuthTest):
+    """Audit trail, login lockout and /api/health.
+
+    Server design: audit = JSON array in data/audit.json (chmod 600,
+    entries {ts,event,ok,ip}); lockout = 5 wrong logins -> 429 + locked for
+    LOCKOUT_SECS (15 min); /api/health is public with auth/lm_studio/disk_free_gb.
+    """
+
+    def setUp(self):
+        super().setUp()
+        server._LOCK["fails"] = 0
+        server._LOCK["until"] = 0.0
+
+    def tearDown(self):
+        server._LOCK["fails"] = 0
+        server._LOCK["until"] = 0.0
+        super().tearDown()
+
+    def test_health_public_and_shape(self):
+        self._setup_pw()
+        r = self.c.get("/api/health")
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertTrue(j["ok"])
+        for k in ("auth", "lm_studio", "disk_free_gb"):
+            self.assertIn(k, j)
+        self.assertTrue(j["auth"]["enabled"])
+        self.assertEqual(j["auth"]["lock_remaining"], 0)
+        self.assertIn("up", j["lm_studio"])
+        self.assertIn("any_loaded", j["lm_studio"])
+
+    def test_health_lm_down_is_still_ok(self):
+        self._setup_pw()
+        # point LM Studio at a dead port -> up False, but health is still 200
+        saved = server.LM_STUDIO_URL
+        server.LM_STUDIO_URL = "http://127.0.0.1:1/v1"
+        try:
+            j = self.c.get("/api/health").get_json()
+            self.assertTrue(j["ok"])
+            self.assertFalse(j["lm_studio"]["up"])
+        finally:
+            server.LM_STUDIO_URL = saved
+
+    def test_audit_file_permissions_and_entries(self):
+        self._setup_pw()
+        r = self.c.post("/api/auth/login", json={"password": self.PW})
+        self.assertEqual(r.status_code, 200)
+        r = self.c.post("/api/auth/login", json={"password": "nope"})
+        self.assertEqual(r.status_code, 401)
+        self.assertTrue(server.AUDIT_JSON.exists())
+        self.assertEqual(server.AUDIT_JSON.stat().st_mode & 0o777, 0o600)
+        events = json.loads(server.AUDIT_JSON.read_text(encoding="utf-8"))
+        self.assertIsInstance(events, list)
+        self.assertIn("setup", [e["event"] for e in events])
+        logins = [e for e in events if e["event"] == "login"]
+        self.assertTrue(any(e["ok"] for e in logins))
+        self.assertTrue(any(not e["ok"] for e in logins))
+        self.assertTrue(all(e.get("ts") for e in events))
+        self.assertFalse(any("password" in e for e in events),
+                         "audit entries must never contain secrets")
+
+    def test_audit_endpoint_requires_auth(self):
+        self._setup_pw()
+        c2 = server.app.test_client()  # fresh client — no session cookie
+        self.assertEqual(c2.get("/api/auth/audit").status_code, 401)
+        r = self.c.get("/api/auth/audit")
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertIn("events", j)
+        self.assertGreaterEqual(len(j["events"]), 1)
+        # newest first
+        self.assertGreaterEqual(j["events"][0]["ts"], j["events"][-1]["ts"])
+
+    def test_lockout_after_five_failures(self):
+        self._setup_pw()
+        for _ in range(4):
+            r = self.c.post("/api/auth/login", json={"password": "bad"})
+            self.assertEqual(r.status_code, 401)
+        # 5th wrong -> locked (429)
+        r = self.c.post("/api/auth/login", json={"password": "bad"})
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(r.get_json().get("locked"))
+        # 6th: even the RIGHT password is rejected while locked
+        r = self.c.post("/api/auth/login", json={"password": self.PW})
+        self.assertEqual(r.status_code, 429)
+        j = r.get_json()
+        self.assertTrue(j.get("locked"))
+        self.assertGreater(j.get("remaining", 0), 0)
+        # status surface shows the countdown
+        st = self.c.get("/api/auth/status").get_json()
+        self.assertGreater(st["lock_remaining"], 0)
+        # health also reports the lock
+        self.assertGreater(
+            self.c.get("/api/health").get_json()["auth"]["lock_remaining"], 0)
+        # lock cleared -> a successful login works and resets the counter
+        server._lock_reset()
+        self.assertEqual(
+            self.c.post("/api/auth/login", json={"password": self.PW}).status_code,
+            200)
+        self.assertEqual(server._LOCK["fails"], 0)
+
+    def test_lockout_expiry_allows_login_again(self):
+        self._setup_pw()
+        for _ in range(5):
+            self.c.post("/api/auth/login", json={"password": "bad"})
+        self.assertGreater(server._LOCK["until"], time.time())
+        # fast-forward past the lockout window
+        server._LOCK["until"] = time.time() - 1
+        r = self.c.post("/api/auth/login", json={"password": self.PW})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(server._LOCK["fails"], 0)
+        self.assertEqual(
+            self.c.get("/api/auth/status").get_json()["lock_remaining"], 0)
+
+    def test_setup_is_not_blocked_by_lockout(self):
+        # fresh password setup must work even while a lockout is active —
+        # setup has no password to check, so it is never subject to lockout
+        server._LOCK["until"] = time.time() + 60
+        server.AUDIT_JSON.unlink(missing_ok=True)
+        self._setup_pw("brand-new-pw")  # must succeed while locked
+        # login itself is still locked — let it expire, then it works
+        server._LOCK["until"] = 0.0
+        r = self.c.post("/api/auth/login", json={"password": "brand-new-pw"})
+        self.assertEqual(r.status_code, 200)
 
 
 if __name__ == "__main__":

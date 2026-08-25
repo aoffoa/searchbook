@@ -53,6 +53,18 @@ input,textarea,select{font:inherit;color:var(--fg)}
 #authMenu button:hover{background:var(--bg4)}
 #authMenu .menu-sep{height:1px;background:var(--line);margin:5px 6px}
 #authMenu .menu-note{font-size:11px;color:var(--muted);padding:7px 11px 5px;line-height:1.5}
+#auditList{max-height:52vh;overflow-y:auto;font-size:12.5px}
+#auditList .arow{display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid var(--line)}
+#auditList .arow:last-child{border-bottom:none}
+#auditList .adot{width:8px;height:8px;border-radius:50%;flex:none}
+#auditList .adot.ok{background:var(--good)}
+#auditList .adot.bad{background:var(--bad)}
+#auditList .alabel{font-weight:600;min-width:118px}
+#auditList .ats{color:var(--muted);font-size:11.5px;flex:1}
+#auditList .aip{color:var(--muted);font-size:11px}
+.auth-locked{background:rgba(224,122,106,.08);border:1px solid var(--bad);color:var(--fg);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6;text-align:center}
+.auth-locked b{color:var(--bad)}
+#authLockBtns{display:flex;flex-direction:column;gap:9px}
 #clockBox{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;padding:3px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg4);font-variant-numeric:tabular-nums;flex-shrink:0}
 #clockTime{font-size:15px;font-weight:700;letter-spacing:.5px}
 #clockDate{font-size:10px;color:var(--muted)}
@@ -320,6 +332,7 @@ input,textarea,select{font:inherit;color:var(--fg)}
 .topbar .brand{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;letter-spacing:.2px}
 .topbar .brand .logo{font-size:19px}
 .topbar .brand small{font-size:10.5px;color:var(--muted);font-weight:400;display:block;line-height:1.1}
+.topbar .brand .ver-badge{display:inline-block;font-size:10px;font-weight:600;color:var(--muted);background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:0 6px;margin-left:6px;vertical-align:1px;letter-spacing:.3px;white-space:nowrap}
 .topbar .proj-wrap{margin-left:auto}
 
 /* audio (TTS) */
@@ -446,7 +459,7 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
 
 <!-- ══════════ TOPBAR: brand + project switcher ══════════ -->
 <header class="topbar">
-  <div class="brand"><span class="logo">📖</span><div>SearchBook<small>ค้นคว้าจากแหล่งข้อมูลของคุณ · แยกตามโปรเจค</small></div></div>
+  <div class="brand"><span class="logo">📖</span><div><span>SearchBook</span><span id="appVer" class="ver-badge" title="เวอร์ชันแอป — เพิ่มเลขทุกครั้งที่มีการแก้ไข"></span><small>ค้นคว้าจากแหล่งข้อมูลของคุณ · แยกตามโปรเจค</small></div></div>
   <button id="calcPipBtn" title="เปิด/ปิดเครื่องคิดเลข" aria-label="เครื่องคิดเลข">🧮</button>
   <button id="notePipBtn" title="เปิด/ปิดโน้ตข้อมูล" aria-label="โน้ตข้อมูล">📝</button>
   <button id="backupBtn" title="สำรอง / กู้คืนข้อมูล" aria-label="สำรองข้อมูล">💾</button>
@@ -792,10 +805,16 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
     <div class="field"><label for="authPw">รหัสผ่าน</label><input id="authPw" type="password" autocomplete="current-password" placeholder="••••••••"></div>
     <div class="field" id="authPw2Field" style="display:none"><label for="authPw2">ยืนยันรหัสผ่าน</label><input id="authPw2" type="password" autocomplete="new-password" placeholder="••••••••"></div>
     <div class="auth-err" id="authErr"></div>
+    <div id="authLocked" class="auth-locked" style="display:none">
+      🔒 ลองผิดหลายครั้ง — ระบบถูกล็อกชั่วคราว<br>
+      กรุณารอ <b id="authLockedCount">--:--</b> แล้วลองใหม่
+    </div>
+    <div id="authLockBtns">
     <button class="btn-primary" id="authSubmit">เข้าสู่ระบบ</button>
     <div id="authTidWrap" class="auth-or" style="display:none">
       <div class="auth-or-line"><span>หรือ</span></div>
       <button id="authTid" type="button">👆 เข้าระบบด้วย Touch ID</button>
+    </div>
     </div>
     <div class="auth-foot">🔐 ข้อมูลทั้งหมดอยู่ในเครื่องนี้ · รหัสผ่านเก็บเป็น hash เท่านั้น (ไม่ plaintext)</div>
   </div>
@@ -803,6 +822,21 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
 
 <!-- 🔒 menu (ตั้ง/เปลี่ยนรหัส, API token, ออกจากระบบ) -->
 <div id="authMenu" role="menu"></div>
+
+<!-- ══════════ SECURITY: modal ประวัติการเข้าระบบ (audit log) ══════════ -->
+<div class="overlay" id="ovAudit">
+  <div class="modal" style="width:min(560px,94vw)">
+    <div class="modal-head"><h3>📜 ประวัติการเข้าระบบ</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.6">บันทึกเหตุการณ์ login / เปลี่ยนรหัส / Touch ID (100 รายการล่าสุด · ใหม่สุดก่อน)</div>
+      <div id="auditList"><div style="color:var(--muted)">กำลังโหลด…</div></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost" data-close>ปิด</button>
+      <button class="btn-primary" id="auditRefreshBtn">🔄 รีเฟรช</button>
+    </div>
+  </div>
+</div>
 
 <!-- ══════════ AUTH: modal เปลี่ยนรหัสผ่าน ══════════ -->
 <div class="overlay" id="ovChangePw">
@@ -2120,6 +2154,15 @@ function _clockTick(){
 _clockTick();
 setInterval(_clockTick, 1000);
 
+/* ── App version (SearchBook ver 1.xxx) ── */
+function _loadAppVersion(){
+  fetch("/api/version").then(r => r.ok ? r.json() : null).then(d => {
+    const el = $("#appVer");
+    if(el && d && d.version) el.textContent = "ver " + d.version;
+  }).catch(() => {});
+}
+_loadAppVersion();
+
 $("#backupNowBtn").onclick = async () => {
   const btn = $("#backupNowBtn");
   btn.disabled = true;
@@ -2523,10 +2566,79 @@ async function _authSubmit(){
   }catch(e){
     authSetErr(e.message || "เกิดข้อผิดพลาด");
     if(authState.setup){ /* ยังตั้งไม่สำเร็จ — ยังอยู่ที่ฟอร์มตั้งรหัส */ }
+    const m = (e.message || "").match(/ลองใหม่อีกใน (\d+) นาที (\d+) วินาที/);
+    if(m){ _lockShow(parseInt(m[1], 10) * 60 + parseInt(m[2], 10)); }
   }finally{
     btn.disabled = false;
   }
 }
+/* ---------- Audit log (ประวัติการเข้าระบบ) ---------- */
+const AUDIT_LABELS = {
+  "setup": ["ตั้งรหัสผ่าน", "🔑"], "login": ["login รหัสผ่าน", "🔑"],
+  "change": ["เปลี่ยนรหัสผ่าน", "🔁"], "logout": ["ออกจากระระบบ", "🚪"],
+  "token": ["สร้าง API token", "🔁"], "biometric": ["login Touch ID", "👆"],
+  "biometric-enroll": ["เปิดใช้ Touch ID", "👆"], "biometric-disenroll": ["ปิด Touch ID", "👆"],
+};
+function _auditTs(ts){
+  try{
+    const d = new Date(ts * 1000);
+    const p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }catch(e){ return ""; }
+}
+async function _auditRender(){
+  const box = $("#auditList");
+  box.innerHTML = '<div style="color:var(--muted)">กำลังโหลด…</div>';
+  try{
+    const d = await api("/api/auth/audit");
+    const evs = (d && d.events) || [];
+    if(!evs.length){
+      box.innerHTML = '<div style="color:var(--muted);padding:8px 2px">ยังไม่มีประวัติ (เหตุการณ์จะปรากฏเมื่อ login / เปลี่ยนรหัส / ใช้ Touch ID)</div>';
+      return;
+    }
+    box.innerHTML = evs.map(ev => {
+      const [label, icon] = AUDIT_LABELS[ev.event] || [ev.event, "•"];
+      return `<div class="arow">
+        <span class="adot ${ev.ok ? "ok" : "bad"}"></span>
+        <span class="alabel">${icon} ${esc(label)}${ev.ok ? "" : " (ล้มเหลว)"}</span>
+        <span class="ats">${_auditTs(ev.ts)}</span>
+        ${ev.ip ? `<span class="aip">${esc(ev.ip)}</span>` : ""}
+      </div>`;
+    }).join("");
+  }catch(e){
+    box.innerHTML = '<div style="color:var(--bad)">โหลดประวัติไม่ได้: ' + esc(e.message) + "</div>";
+  }
+}
+$("#auditRefreshBtn").onclick = _auditRender;
+
+/* ---------- Lockout countdown ---------- */
+let _lockTimer = null;
+function _lockShow(remaining){
+  const box = $("#authLocked"), cnt = $("#authLockedCount"), wrap = $("#authLockBtns");
+  if(!remaining){
+    box.style.display = "none";
+    if(wrap) wrap.style.display = "";
+    if(_lockTimer){ clearInterval(_lockTimer); _lockTimer = null; }
+    return false;
+  }
+  const m = Math.floor(remaining / 60), s = remaining % 60;
+  cnt.textContent = m + " นาที " + String(s).padStart(2, "0") + " วินาที";
+  box.style.display = "";
+  if(wrap) wrap.style.display = "none";
+  if(_lockTimer) clearInterval(_lockTimer);
+  _lockTimer = setInterval(() => {
+    remaining--;
+    if(remaining <= 0){
+      _lockShow(0);
+      authSetErr("");
+      return;
+    }
+    const mm = Math.floor(remaining / 60), ss = remaining % 60;
+    cnt.textContent = mm + " นาที " + String(ss).padStart(2, "0") + " วินาที";
+  }, 1000);
+  return true;
+}
+
 /* ---------- Touch ID (biometric) ---------- */
 let _tidCtrl = null;   // AbortController — ยกเลิกการรอสแกนนิ้ว
 let _tidScanning = false;
@@ -2576,6 +2688,7 @@ async function authInit(){
   let st = null;
   try{ st = await api("/api/auth/status"); }catch(e){ st = { enabled: false }; }
   authState = Object.assign(authState, st || {});
+  if(st && st.lock_remaining){ _lockShow(st.lock_remaining); }
   if(!authState.enabled){
     // ยังไม่เคยตั้งรหัสผ่าน → ให้ตั้งครั้งแรก (lock screen, ไม่มีปุ่มข้าม)
     authState.setup = true;
@@ -2625,6 +2738,7 @@ async function _authOpenMenu(){
         html += '<button data-am="biom-on">👆 เพิ่ม Touch ID</button>';
       }
     }
+    html += '<button data-am="audit">📜 ดูประวัติการเข้าระบบ</button>';
     html += '<div class="menu-sep"></div>';
     html += '<button data-am="logout">🚪 ออกจากระบบ</button>';
   }
@@ -2667,6 +2781,9 @@ async function _authOpenMenu(){
         authState.biom = Object.assign({}, authState.biom, { enrolled: false });
         toast("ปิด Touch ID แล้ว");
       }catch(e){ toast("ปิด Touch ID ไม่สำเร็จ: " + e.message, true); }
+    }else if(act === "audit"){
+      openModal("#ovAudit");
+      _auditRender();
     }else if(act === "logout"){
       try{ await api("/api/auth/logout", { method: "POST" }); }catch(e){}
       authState.enabled = true; authState.authenticated = false;

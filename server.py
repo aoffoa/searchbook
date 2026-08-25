@@ -46,8 +46,33 @@ PROJECTS_DIR = DATA / "projects"
 PROJECTS_JSON = DATA / "projects.json"
 ACTIVE_JSON = DATA / "active.json"
 AUTH_JSON = DATA / "auth.json"  # password hash + api_token (chmod 600)
+AUDIT_JSON = DATA / "audit.json"  # audit log เหตุการณ์ login (chmod 600)
+VERSION_FILE = BASE / "VERSION"  # app version counter (แสดง 1.xxx)
 for _p in (DATA, PROJECTS_DIR):
     _p.mkdir(parents=True, exist_ok=True)
+
+# ---------------- app version (SearchBook ver 1.xxx) ----------------
+# ไฟล์ VERSION = counter; display = 1.%03d — +1 ทุกครั้งที่ server (re)start (= code ถูกแก้ไข)
+def _read_sb_version():
+    """อ่าน version ปัจจุบัน (รูปแบบ 1.001)."""
+    try:
+        n = int(VERSION_FILE.read_text().strip() or 0)
+    except Exception:
+        n = 0
+    return "1.%03d" % max(n, 1)
+
+
+def _bump_sb_version():
+    """เพิ่ม version counter +1 — คืนค่า version ใหม่."""
+    try:
+        n = int(VERSION_FILE.read_text().strip() or 0)
+        VERSION_FILE.write_text(str(n + 1) + "\n")
+        return "1.%03d" % (n + 1)
+    except Exception:
+        return _read_sb_version()
+
+
+_bump_sb_version()  # เพิ่มเลขทุกครั้งที่ (re)start
 
 # ---------------- projects ----------------
 
@@ -238,6 +263,8 @@ PUBLIC_PATHS = {  # เปิดให้เรียกก่อน login (UI �
     "/api/auth/login",
     "/api/auth/biometric-login",
     "/api/auth/biometric-status",
+    "/api/health",
+    "/api/version",
 }
 
 
@@ -301,6 +328,67 @@ def _auth_json_body():
     return request.get_json(silent=True) or {}
 
 
+# ---------------- audit log + lockout ----------------
+AUDIT_MAX = 500
+LOCKOUT_LIMIT = 5      # พลาด 5 ครั้ง → ล็อก
+LOCKOUT_SECS = 15 * 60  # 15 นาที
+_LOCK = {"fails": 0, "until": 0.0}  # in-memory — restart = reset (local-only app)
+
+
+def _client_ip():
+    xff = request.headers.get("X-Forwarded-For") or ""
+    return xff.split(",")[0].strip() or (request.remote_addr or "")
+
+
+def _audit_events(path=None):
+    p = path or AUDIT_JSON
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return data
+    except Exception:
+        pass
+    return []
+
+
+def _audit_log(event: str, ok: bool, ip: str = ""):
+    """บันทึกรายการ login (atomic, ใหม่สุดอยู่ท้าย, cap 500) — ไม่เก็บ password/secret ใด ๆ."""
+    p = AUDIT_JSON
+    p.parent.mkdir(parents=True, exist_ok=True)
+    events = _audit_events(p)
+    events.append({"ts": int(time.time()), "event": event, "ok": bool(ok), "ip": (ip or "")[:64]})
+    events = events[-AUDIT_MAX:]
+    tmp = p.parent / (p.name + ".tmp")
+    tmp.write_text(json.dumps(events, ensure_ascii=False, indent=1), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except Exception:
+        pass
+    os.replace(tmp, p)
+
+
+def _lock_check():
+    """คืนวินาทีที่เหลือของ lockout (0 = ไม่ถูกล็อก) — หมดอายุแล้วรีเซ็ต counter."""
+    until = _LOCK.get("until", 0.0)
+    if until and time.time() < until:
+        return int(until - time.time()) + 1
+    if until:
+        _LOCK["until"] = 0.0
+        _LOCK["fails"] = 0
+    return 0
+
+
+def _lock_fail():
+    _LOCK["fails"] = int(_LOCK.get("fails", 0)) + 1
+    if _LOCK["fails"] >= LOCKOUT_LIMIT:
+        _LOCK["until"] = time.time() + LOCKOUT_SECS
+
+
+def _lock_reset():
+    _LOCK["fails"] = 0
+    _LOCK["until"] = 0.0
+
+
 ENV_PATH = BASE / ".env"  # path ไฟล์ .env (tests ชี้ไป sandbox ได้)
 
 
@@ -333,6 +421,7 @@ def api_auth_status():
     return jsonify({
         "enabled": _auth_enabled(),
         "authenticated": _request_authed() if _auth_enabled() else None,
+        "lock_remaining": _lock_check(),
     })
 
 
@@ -350,6 +439,7 @@ def api_auth_setup():
         return jsonify({"error": "รหัสยืนยันไม่ตรงกับรหัสตั้งใหม่"}), 400
     doc = auth_store.set_password(AUTH_JSON, pw)
     _upsert_env("SEARCHBOOK_API_TOKEN", doc.get("api_token") or "")  # cron อ่าน .env ได้เลย
+    _audit_log("setup", True, _client_ip())
     key = _SESSIONS.issue()
     return _set_session_cookie(jsonify({
         "ok": True,
@@ -360,13 +450,31 @@ def api_auth_setup():
 
 @app.post("/api/auth/login")
 def api_auth_login():
+    ip = _client_ip()
+    rem = _lock_check()
+    if rem:
+        _audit_log("login", False, ip)
+        return jsonify({
+            "error": f"ลองผิดหลายครั้ง — กรุณาลองใหม่อีกใน {rem // 60} นาที {rem % 60} วินาที",
+            "locked": True, "remaining": rem,
+        }), 429
     doc = _auth_doc()
     body = _auth_json_body()
     pw = body.get("password") or ""
     if not _auth_enabled():
         return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
     if not auth_store.verify_password(pw, doc["salt"], doc["hash"], doc["iterations"]):
-        return jsonify({"error": "รหัสผ่านไม่ถูกต้อง"}), 401
+        _lock_fail()
+        _audit_log("login", False, ip)
+        left = LOCKOUT_LIMIT - _LOCK["fails"]
+        if left <= 0:
+            return jsonify({
+                "error": "รหัสผ่านไม่ถูกต้อง — ล็อกชั่วคราว 15 นาทีเนื่องจากลองผิดหลายครั้ง",
+                "locked": True,
+            }), 429
+        return jsonify({"error": f"รหัสผ่านไม่ถูกต้อง (เหลืออีก {left} ครั้ง)"}), 401
+    _lock_reset()
+    _audit_log("login", True, ip)
     key = _SESSIONS.issue()
     return _set_session_cookie(jsonify({"ok": True}), key)
 
@@ -387,6 +495,7 @@ def api_auth_change():
         return jsonify({"error": str(e)}), 400
     _upsert_env("SEARCHBOOK_API_TOKEN", doc.get("api_token") or "")  # cron ได้ token ใหม่
     _SESSIONS.revoke_all()  # ทุก session (รวมตัวนี้) หมดอายุ → UI จะ login ใหม่
+    _audit_log("change", True, _client_ip())
     return _clear_session_cookie(jsonify({
         "ok": True,
         "message": "เปลี่ยนรหัสผ่านแล้ว — กรุณาเข้าระบบอีกครั้ง",
@@ -396,6 +505,7 @@ def api_auth_change():
 
 @app.post("/api/auth/logout")
 def api_auth_logout():
+    _audit_log("logout", True, _client_ip())
     _SESSIONS.revoke(_session_key_from_request())
     return _clear_session_cookie(jsonify({"ok": True}))
 
@@ -407,7 +517,15 @@ def api_auth_api_token():
         return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
     token = auth_store.new_api_token(AUTH_JSON)
     _upsert_env("SEARCHBOOK_API_TOKEN", token)  # cron ได้ token ใหม่
+    _audit_log("token", True, _client_ip())
     return jsonify({"ok": True, "api_token": token})
+
+
+@app.get("/api/auth/audit")
+def api_auth_audit():
+    """ประวัติเหตุการณ์ login (100 รายการล่าสุด, ใหม่สุดก่อน) — ต้อง login อยู่."""
+    events = _audit_events()[-100:][::-1]
+    return jsonify({"events": events})
 
 
 # ---------------- Touch ID (biometric login — local-only) ----------------
@@ -512,6 +630,7 @@ def api_biometric_enroll():
     doc["biom_pub"] = pub_bytes.hex()
     doc["biom_enrolled_at"] = int(time.time())
     auth_store._write(AUTH_JSON, doc)
+    _audit_log("biometric-enroll", True, _client_ip())
     return jsonify({"ok": True, "message": "เปิดใช้ Touch ID แล้ว"})
 
 
@@ -527,6 +646,7 @@ def api_biometric_disenroll():
             BIOM_KEY.unlink()
     except Exception:
         pass
+    _audit_log("biometric-disenroll", True, _client_ip())
     return jsonify({"ok": True, "message": "ปิด Touch ID แล้ว"})
 
 
@@ -537,6 +657,7 @@ def api_biometric_login():
     → คืน signature กลับให้ server verify (key + signature ไม่ผ่าน browser)."""
     if not _auth_enabled():
         return jsonify({"error": "ยังไม่ได้ตั้งรหัสผ่าน"}), 400
+    ip = _client_ip()
     doc = _auth_doc()
     if not doc.get("biom_pub"):
         return jsonify({"error": "ยังไม่ได้ตั้ง Touch ID"}), 400
@@ -552,19 +673,58 @@ def api_biometric_login():
         r = subprocess.run([helper, "verify", chal, str(BIOM_KEY)],
                            capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
+        _audit_log("biometric", False, ip)
         return jsonify({"error": "รอ Touch ID นานเกินไป — ลองใหม่"}), 408
     out = (r.stdout or "").strip()
     if r.returncode != 0 or not out.startswith("OK "):
+        _audit_log("biometric", False, ip)
         msg = {5: "ปฏิเสธการสแกนนิ้ว", 4: "เครื่องนี้ใช้ Touch ID ไม่ได้",
                6: "Touch ID key เสีย — ตั้งใหม่", 3: "challenge error",
                7: "สร้าง signature ไม่ได้"}.get(r.returncode, "สแกนล้มเหลว")
         return jsonify({"error": msg, "code": r.returncode}), 401
     sig = out[3:].strip()
     if not _biom_verify_signature(doc["biom_pub"], chal, sig):
+        _audit_log("biometric", False, ip)
         return jsonify({"error": "การยืนยัน signature ไม่ผ่าน"}), 401
+    _audit_log("biometric", True, ip)
     key = _SESSIONS.issue()
     return _set_session_cookie(
         jsonify({"ok": True, "message": "เข้าระบบด้วย Touch ID แล้ว"}), key)
+
+
+@app.get("/api/health")
+def api_health():
+    """ตรวจสุขภาพระบบ (public — ไม่มี secret) — สำหรับ monitor / cron / สคริปต์."""
+    lm_up = _lm_server_up()
+    models = _lm_loaded_models() if lm_up else []
+    doc = _auth_doc()
+    try:
+        disk = shutil.disk_usage(BASE)
+        disk_free_gb = round(disk.free / 1e9, 1)
+    except Exception:
+        disk_free_gb = None
+    return jsonify({
+        "ok": True,
+        "auth": {
+            "enabled": _auth_enabled(),
+            "biometric_enrolled": bool(doc.get("biom_pub")),
+            "lock_remaining": _lock_check(),
+        },
+        "lm_studio": {
+            "up": lm_up,
+            "url": LM_STUDIO_URL,
+            "default_model": LM_STUDIO_MODEL,
+            "loaded": [m[0] for m in models if m[0] == LM_STUDIO_MODEL],
+            "any_loaded": bool(models),
+        },
+        "disk_free_gb": disk_free_gb,
+    })
+
+
+@app.get("/api/version")
+def api_version():
+    """App version (public) — SearchBook ver 1.xxx."""
+    return jsonify({"version": _read_sb_version()})
 
 
 @app.get("/api/encryption")
