@@ -42,12 +42,15 @@ class SearchBookAPITest(unittest.TestCase):
         self.projs.mkdir(parents=True)
 
         self.saved = {k: getattr(server, k) for k in (
-            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR")}
+            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
+            "VERSION_FILE")}
         server.DATA = self.sandbox
         server.PROJECTS_DIR = self.projs
         server.PROJECTS_JSON = self.sandbox / "projects.json"
         server.ACTIVE_JSON = self.sandbox / "active.json"
         server.BACKUP_DIR = self.sandbox / "backups"
+        server.VERSION_FILE = self.sandbox / "VERSION"
+        server.VERSION_FILE.write_text("1\n", encoding="utf-8")
 
         # isolate encryption: tests seed/verify plaintext JSON ตรง ๆ
         # → pin key=None (degrade mode) — restore ใน tearDown
@@ -402,12 +405,15 @@ class SearchBookEncryptionTest(unittest.TestCase):
         self.projs = self.sandbox / "projects"
         self.projs.mkdir(parents=True)
         self.saved = {k: getattr(server, k) for k in (
-            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR")}
+            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
+            "VERSION_FILE")}
         server.DATA = self.sandbox
         server.PROJECTS_DIR = self.projs
         server.PROJECTS_JSON = self.sandbox / "projects.json"
         server.ACTIVE_JSON = self.sandbox / "active.json"
         server.BACKUP_DIR = self.sandbox / "backups"
+        server.VERSION_FILE = self.sandbox / "VERSION"
+        server.VERSION_FILE.write_text("1\n", encoding="utf-8")
         self.saved_key = _cs.get_key()
         _cs.set_key(self.KEY)
         root = self.projs / "e-a"
@@ -557,7 +563,8 @@ class SearchBookAuthTest(unittest.TestCase):
         self.projs.mkdir(parents=True)
         self.saved = {k: getattr(server, k) for k in (
             "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
-            "AUTH_JSON", "BIOM_KEY", "ENV_PATH", "AUDIT_JSON", "_BIOM_CAPABLE_CACHE")}
+            "AUTH_JSON", "BIOM_KEY", "ENV_PATH", "AUDIT_JSON", "VERSION_FILE",
+            "_BIOM_CAPABLE_CACHE")}
         server.DATA = self.sandbox
         server.PROJECTS_DIR = self.projs
         server.PROJECTS_JSON = self.sandbox / "projects.json"
@@ -567,6 +574,8 @@ class SearchBookAuthTest(unittest.TestCase):
         server.AUDIT_JSON = self.sandbox / "audit.json"
         server.BIOM_KEY = self.sandbox / "biometric.key"
         server.ENV_PATH = self.sandbox / ".env"
+        server.VERSION_FILE = self.sandbox / "VERSION"
+        server.VERSION_FILE.write_text("1\n", encoding="utf-8")
         server._BIOM_CAPABLE_CACHE = [None, 0.0]
 
         # fake hermetic Touch ID helper (shebang → the venv python running the

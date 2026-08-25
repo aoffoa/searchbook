@@ -72,8 +72,6 @@ def _bump_sb_version():
         return _read_sb_version()
 
 
-_bump_sb_version()  # เพิ่มเลขทุกครั้งที่ (re)start
-
 # ---------------- projects ----------------
 
 
@@ -3598,4 +3596,6 @@ def index():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"SearchBook: http://localhost:{port}   (LM Studio: {LM_STUDIO_URL})")
+    _v = _bump_sb_version()  # +1 ทุกครั้งที่ (re)start จริง (ไม่ bump ตอน import/เทส)
+    print(f"SearchBook ver {_v}")
     app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
