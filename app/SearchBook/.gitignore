@@ -1,0 +1,5 @@
+# build artifacts — build ด้วย build.sh ได้เอง
+SearchBook
+SearchBook.app/
+*.o
+.DS_Store
