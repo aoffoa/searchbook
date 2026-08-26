@@ -494,6 +494,66 @@ class SearchBookAPITest(unittest.TestCase):
             (self.projs / "sb-a" / "text" / "sbauto004.txt").read_text(encoding="utf-8"),
             "เนื้อหาเดิมที่ยาวพอสำหรับทดสอบ")
 
+    # ---------- r4: refresh interval settings + toast hook ----------
+    def test_settings_refresh_interval_default_and_update(self):
+        old = server.SETTINGS_JSON
+        server.SETTINGS_JSON = self.sandbox / "settings.json"
+        try:
+            # default 1 ชม.
+            self.assertEqual(self.c.get("/api/settings").get_json()["refresh_interval"], 3600)
+            # update → 3 ชม. (persist)
+            r = self.c.put("/api/settings", json={"refresh_interval": 10800})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.get_json()["refresh_interval"], 10800)
+            self.assertEqual(
+                json.loads(server.SETTINGS_JSON.read_text(encoding="utf-8"))["refresh_interval"],
+                10800)
+            self.assertEqual(self.c.get("/api/settings").get_json()["refresh_interval"], 10800)
+            # ค่าไม่ถูกต้อง → 400
+            self.assertEqual(
+                self.c.put("/api/settings", json={"refresh_interval": 999}).status_code, 400)
+        finally:
+            server.SETTINGS_JSON = old
+
+    def test_lm_status_includes_auto_refresh(self):
+        orig = server._lm_server_up, server._lm_loaded_models
+        server._lm_server_up = lambda: True
+        server._lm_loaded_models = lambda: []
+        try:
+            d = self.c.get("/api/lm/status").get_json()
+            self.assertIn("auto_refresh", d)
+            self.assertEqual(d["auto_refresh"]["interval"], 3600)
+            self.assertIn("last_ts", d["auto_refresh"])
+            self.assertIn("last_changed", d["auto_refresh"])
+        finally:
+            server._lm_server_up, server._lm_loaded_models = orig
+
+    # ---------- r4: log rotation (copytruncate — launchd ถือ FD) ----------
+    def test_rotate_one_log(self):
+        old_max = server.LOG_ROTATE_MAX
+        server.LOG_ROTATE_MAX = 100  # ลด threshold เพื่อทดสอบ
+        try:
+            log = self.sandbox / "fake.err.log"
+            log.write_text("x" * 300, encoding="utf-8")
+            inode_before = log.stat().st_ino
+            server._rotate_one_log(log)
+            # truncate in-place (inode เดิม — FD ของ launchd ยัง valid) + สำเนา .1 ครบ
+            self.assertEqual(log.stat().st_size, 0)
+            self.assertEqual(log.stat().st_ino, inode_before)
+            self.assertEqual((self.sandbox / "fake.err.log.1").read_text(encoding="utf-8"), "x" * 300)
+            # รอบสอง: .1 → .2, .1 ใหม่
+            log.write_text("y" * 300, encoding="utf-8")
+            server._rotate_one_log(log)
+            self.assertEqual((self.sandbox / "fake.err.log.2").read_text(encoding="utf-8"), "x" * 300)
+            self.assertEqual((self.sandbox / "fake.err.log.1").read_text(encoding="utf-8"), "y" * 300)
+            # เล็กกว่า threshold → ไม่ rotate
+            log.write_text("z", encoding="utf-8")
+            server._rotate_one_log(log)
+            self.assertEqual(log.read_text(encoding="utf-8"), "z")
+            self.assertEqual((self.sandbox / "fake.err.log.1").read_text(encoding="utf-8"), "y" * 300)
+        finally:
+            server.LOG_ROTATE_MAX = old_max
+
     # ---------- LM Studio ----------
     def test_lm_status_endpoint_shape(self):
         orig_up, orig_models = server._lm_server_up, server._lm_loaded_models

@@ -47,6 +47,7 @@ PROJECTS_JSON = DATA / "projects.json"
 ACTIVE_JSON = DATA / "active.json"
 AUTH_JSON = DATA / "auth.json"  # password hash + api_token (chmod 600)
 AUDIT_JSON = DATA / "audit.json"  # audit log เหตุการณ์ login (chmod 600)
+SETTINGS_JSON = DATA / "settings.json"  # user settings (refresh interval)
 VERSION_FILE = BASE / "VERSION"  # app version counter (แสดง 1.xxx)
 for _p in (DATA, PROJECTS_DIR):
     _p.mkdir(parents=True, exist_ok=True)
@@ -2583,6 +2584,11 @@ def api_lm_status():
             "loaded": [{"model": m, "status": s, "vision": v} for m, s, v in loaded],
             "default": LM_STUDIO_MODEL,
             "url": LM_STUDIO_URL,
+            "auto_refresh": {
+                "interval": _settings_refresh_interval(),
+                "last_ts": _AUTO_REFRESH_LAST["ts"],
+                "last_changed": _AUTO_REFRESH_LAST["changed"],
+            },
         }
     )
 
@@ -3808,14 +3814,36 @@ def _daily_backup_loop():
 threading.Thread(target=_daily_backup_loop, daemon=True).start()
 
 
-# ---------------- r1: auto refresh แหล่ง URL (รายชั่วโมง) ----------------
-AUTO_REFRESH_INTERVAL = 3600  # 1 ชั่วโมง
+# ---------------- r1: auto refresh แหล่ง URL (default รายชั่วโมง) ----------------
+AUTO_REFRESH_INTERVAL = 3600  # default 1 ชั่วโมง (เปลี่ยนได้ผ่าน /api/settings)
+REFRESH_INTERVALS = (3600, 10800, 21600)  # 1 / 3 / 6 ชั่วโมง
+_AUTO_REFRESH_LAST = {"ts": 0, "changed": 0}  # ผล tick ล่าสุด (UI toast ผ่าน /api/lm/status)
+
+
+def _load_settings():
+    try:
+        d = json.loads(SETTINGS_JSON.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_settings(d):
+    SETTINGS_JSON.write_text(
+        json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _settings_refresh_interval():
+    """ช่วงเวลา auto-refresh (sec) — จาก settings.json, fallback 1 ชม."""
+    v = _load_settings().get("refresh_interval")
+    return v if v in REFRESH_INTERVALS else AUTO_REFRESH_INTERVAL
 
 
 def _auto_refresh_tick():
     """1 รอบ — ดึงเนื้อหาใหม่จากทุก url source ที่เปิด auto=True ทุกโปรเจค
     (ไม่ขึ้นกับ active project ตอนนั้น — iterate projects เอง)
     ดึงไม่สำเร็จ (ต้องล็อกอิน/ออฟไลน์) = เก็บเนื้อหาเดิม — log อย่างเดียว ไม่ raise."""
+    global _AUTO_REFRESH_LAST
     stats = []
     now = time.strftime("%Y-%m-%d %H:%M")
     for p in _load_projects():
@@ -3851,21 +3879,88 @@ def _auto_refresh_tick():
                 ppath, json.dumps(srcs, ensure_ascii=False, indent=2))
             stats.append((pid, changed, len(targets)))
             print(f"[auto-refresh] {pid}: อัปเดต {changed}/{len(targets)} แหล่ง เมื่อ {now}", flush=True)
+    _AUTO_REFRESH_LAST = {"ts": time.time(), "changed": sum(c for _, c, _ in stats)}
     return stats
 
 
 def _auto_refresh_loop():
-    """timer daemon — ทุก 1 ชั่วโมง (รอบแรก 2 นาทีหลัง start)"""
+    """timer daemon — รอบแรก 2 นาทีหลัง start, แล้วพักตาม settings.refresh_interval
+    (default 1 ชม. — user เปลี่ยนเป็น 3/6 ชม. ได้ผ่าน dropdown ใน UI)"""
     time.sleep(120)
     while True:
         try:
             _auto_refresh_tick()
         except Exception as e:
             print(f"[auto-refresh] loop error: {e}", flush=True)
-        time.sleep(AUTO_REFRESH_INTERVAL)
+        time.sleep(_settings_refresh_interval())
 
 
 threading.Thread(target=_auto_refresh_loop, daemon=True).start()
+
+
+# ---------------- log rotation — server.err.log / server.out.log ----------------
+LOG_FILES = (BASE / "server.err.log", BASE / "server.out.log")
+LOG_ROTATE_MAX = 5 * 1024 * 1024  # 5 MB
+LOG_ROTATE_KEEP = 2  # เก็บ .1 + .2
+
+
+def _rotate_one_log(p):
+    """copytruncate — launchd ถือ FD ของไฟล์ค้างไว้: rename ไฟล์ไม่ได้
+    (process จะเขียนต่อในไฟล์ที่ rename ไป) → คัดลอกเนื้อหาไป .1 แล้ว
+    truncate ไฟล์เดิมที่ inode เดิม (FD ยัง valid)."""
+    try:
+        if not p.exists() or p.stat().st_size < LOG_ROTATE_MAX:
+            return
+        oldest = p.parent / (p.name + f".{LOG_ROTATE_KEEP}")
+        if oldest.exists():
+            oldest.unlink()
+        for i in range(LOG_ROTATE_KEEP - 1, 0, -1):
+            f = p.parent / (p.name + f".{i}")
+            if f.exists():
+                f.rename(p.parent / (p.name + f".{i + 1}"))
+        shutil.copy2(p, p.parent / (p.name + ".1"))
+        open(p, "wb").close()  # truncate in-place
+        print(f"[log-rotation] {p.name}: rotate → {p.name}.1", flush=True)
+    except Exception as e:
+        print(f"[log-rotation] {p.name}: {e}", flush=True)
+
+
+def _rotate_logs():
+    for p in LOG_FILES:
+        _rotate_one_log(p)
+
+
+def _log_rotate_loop():
+    """ตรวจทุก 30 นาที — rotate log ที่เกิน 5MB (keep 2 เจเนอเรชัน)"""
+    time.sleep(60)
+    _rotate_logs()
+    while True:
+        time.sleep(1800)
+        _rotate_logs()
+
+
+threading.Thread(target=_log_rotate_loop, daemon=True).start()
+
+
+# ---------------- user settings (refresh interval) ----------------
+@app.get("/api/settings")
+def api_settings_get():
+    return jsonify({"refresh_interval": _settings_refresh_interval()})
+
+
+@app.put("/api/settings")
+def api_settings_put():
+    body = request.get_json(silent=True) or {}
+    if "refresh_interval" in body:
+        v = body.get("refresh_interval")
+        if v not in REFRESH_INTERVALS:
+            return jsonify({
+                "error": "ค่า refresh_interval ไม่ถูกต้อง",
+                "allowed": list(REFRESH_INTERVALS)}), 400
+        s = _load_settings()
+        s["refresh_interval"] = v
+        _save_settings(s)
+    return jsonify({"ok": True, "refresh_interval": _settings_refresh_interval()})
 
 
 @app.get("/api/backup")

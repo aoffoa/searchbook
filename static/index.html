@@ -131,6 +131,7 @@ input,textarea,select{font:inherit;color:var(--fg)}
 .pane{overflow-y:auto;min-width:0}
 .pane-head{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:14px 16px;background:linear-gradient(var(--bg) 80%,transparent);border-bottom:1px solid var(--line);flex-shrink:0}
 .pane-head h2{font-size:14px;font-weight:600;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src-interval{background:var(--bg3);border:1px solid var(--line);border-radius:6px;padding:2px 4px;font-size:10.5px;color:var(--muted);outline:none;cursor:pointer;flex-shrink:0}
 .hidden{display:none!important}
 
 /* rail (collapsed) */
@@ -594,6 +595,11 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
     <div class="pane-head">
       <h2>📚 แหล่งข้อมูล</h2>
       <span id="srcCount" style="font-size:11px;color:var(--muted)"></span>
+      <select id="autoInterval" class="src-interval" title="🔁 ช่วงเวลาอัปเดตแหล่ง URL อัตโนมัติ">
+        <option value="3600">1 ชม.</option>
+        <option value="10800">3 ชม.</option>
+        <option value="21600">6 ชม.</option>
+      </select>
       <button class="mini-btn" id="bulkRefetchBtn" title="ดึงข้อมูลใหม่ทุกแหล่งที่อ่านไม่ได้ (⚠️)" style="display:none">↻⚠</button>
       <button class="mini-btn" id="collapseSources" title="พับ">⟩</button>
     </div>
@@ -920,6 +926,7 @@ let selectedFiles = [];
 let pendingFile = null;
 let chatBusy = false;
 let tagFilter = new Set(); // tags ที่กำลังกรอง (FEAT 3)
+let autoRefreshToasted = 0; // ts รอบ auto-refresh ที่ toast ไปแล้ว (กัน toast ซ้ำทุก 5 วิ)
 
 /* FEAT 3: parse "a, b, c" → ["a","b","c"] (สูงสุด 8, ยาว tag ละ 24) */
 function parseTags(str){
@@ -1138,6 +1145,13 @@ async function loadModels(){
     if(authState.enabled && !authState.authenticated && authState.setup === false && _authLockEl() && !_authLockEl().classList.contains("hide")) return;
     d = {up:false, loaded:[]};
   }
+  // 🔁 auto-refresh: รอบล่าสุดอัปเดตแหล่งสำเร็จ + tab นี้ยังเปิดอยู่ → toast + รีเฟรช list (ครั้งเดียวต่อรอบ)
+  const _ar = d.auto_refresh || {};
+  if(_ar.last_ts > autoRefreshToasted && _ar.last_changed > 0 && Date.now() - _ar.last_ts < 30*60*1000){
+    autoRefreshToasted = _ar.last_ts;
+    toast("🔁 auto-refresh: อัปเดต " + _ar.last_changed + " แหล่งล่าสุดแล้ว");
+    loadSources();
+  }
   if(!d.up){
     $("#lmDot").classList.remove("up");
     $("#modelBar").style.opacity = .5;
@@ -1203,6 +1217,28 @@ $("#lmRetryBtn").onclick = () => { setLmBanner(true, "กำลังตรว�
 function scopeIds(){
   return selectedSource ? [selectedSource] : [];
 }
+/* ---------- auto-refresh interval (server: /api/settings) ---------- */
+function _autoRefreshLabel(sec){
+  if(sec === 3600) return "1 ชม.";
+  if(sec === 10800) return "3 ชม.";
+  if(sec === 21600) return "6 ชม.";
+  return Math.round((sec||3600)/3600) + " ชม.";
+}
+async function loadAutoInterval(){
+  try{
+    const d = await api("/api/settings");
+    const sel = $("#autoInterval");
+    if(sel) sel.value = String((d && d.refresh_interval) || 3600);
+  }catch(e){}
+}
+$("#autoInterval").onchange = async (e) => {
+  const v = parseInt(e.target.value, 10);
+  try{
+    await api("/api/settings", {method:"PUT", body:{refresh_interval: v}});
+    toast("อัปเดตอัตโนมัติทุก " + _autoRefreshLabel(v));
+  }catch(err){ toast("บันทึกไม่ได้: " + err.message, true); e.target.value = "3600"; }
+};
+loadAutoInterval();
 async function loadSources(){
   const d = await api("/api/sources");
   sources = d.sources;
@@ -1253,7 +1289,7 @@ async function loadSources(){
       ? '<div class="src-tags">'+s.tags.map(t=>'<span class="tag-chip'+(tagFilter.has(t)?" on":"")+'" data-tag="'+esc(t)+'">'+esc(t)+'</span>').join("")+'</div>'
       : "";
     const autoBadge = (s.type==="url" && s.auto)
-      ? '<span class="auto-badge" title="🔁 อัปเดตอัตโนมัติทุก 1 ชม. — ดึงล่าสุด: '+(s.fetched_at||"…")+'">🔁 auto'+(s.fetched_at ? ' · '+s.fetched_at.slice(5,10) : '')+'</span>'
+      ? '<span class="auto-badge" title="🔁 อัปเดตอัตโนมัติทุก '+_autoRefreshLabel(parseInt($("#autoInterval").value,10)||3600)+' — ดึงล่าสุด: '+(s.fetched_at||"…")+'">🔁 auto'+(s.fetched_at ? ' · '+s.fetched_at.slice(5,10) : '')+'</span>'
       : "";
     const editBtn = (s.type==="text" || s.type==="url")
       ? '<button class="src-edit" title="แก้ไขแหล่งข้อมูล">✏️</button>'
