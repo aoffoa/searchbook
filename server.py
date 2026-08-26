@@ -95,6 +95,13 @@ def _active_pid():
             return v
     except Exception:
         pass
+    # active.json ชี้ไปที่โปรเจคที่หายไปแล้ว (ลบ/purge) → ใช้โปรเจค live แรก
+    try:
+        for p in _load_projects():
+            if not _is_trashed(p) and (PROJECTS_DIR / p["id"]).is_dir():
+                return p["id"]
+    except Exception:
+        pass
     return "default"
 
 
@@ -122,6 +129,63 @@ def _save_projects(lst):
     PROJECTS_JSON.write_text(
         json.dumps(lst, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+
+
+# ---------------- trash (soft-delete 30 วัน) ----------------
+TRASH_DAYS = 30
+TRASH_DIR = DATA / "trash"          # โฟลเดอร์โปรเจคที่ถูกลบ (ยังกู้ได้)
+PURGED_DIR = DATA / "trash_purged"  # โฟลเดอร์ที่ผ่าน 30 วัน (รอผู้ใช้ลบเอง)
+
+
+def _is_trashed(p):
+    return bool(p.get("deleted_at"))
+
+
+def _trash_meta(p):
+    """คำนวณ expires_at / days_left ของโปรเจคใน trash."""
+    deleted_at = p.get("deleted_at") or 0
+    expires_at = deleted_at + TRASH_DAYS * 86400
+    days_left = max(0, int((expires_at - time.time()) // 86400) + 1)
+    return deleted_at, expires_at, days_left
+
+
+def _purge_expired_trash():
+    """ย้าย trash ที่ครบ 30 วัน → data/trash_purged/ (ไม่ลบข้อมูลจริง —
+    เก็บไว้ให้ผู้ใช้ตัดสินใจเอง) + ลบ entry ออกจาก projects.json.
+    เรียกตอน server start — คืน list ของชื่อโปรเจคที่ถูก purge (สำหรับ log)"""
+    moved = []
+    try:
+        lst = _load_projects()
+        now = time.time()
+        live, purged = [], []
+        for p in lst:
+            if _is_trashed(p) and (now - (p.get("deleted_at") or 0)) > TRASH_DAYS * 86400:
+                purged.append(p)
+            else:
+                live.append(p)
+        if not purged:
+            return moved
+        TRASH_DIR.mkdir(parents=True, exist_ok=True)
+        PURGED_DIR.mkdir(parents=True, exist_ok=True)
+        for p in purged:
+            src = TRASH_DIR / p["id"]
+            dst = PURGED_DIR / p["id"]
+            if src.is_dir() and not dst.exists():
+                try:
+                    src.rename(dst)
+                except OSError:
+                    pass  # cross-device / conflict — ทิ้งไว้ วน purge รอบหน้า
+            name = p.get("deleted_name") or p.get("name") or p["id"]
+            moved.append(name)
+        # อัปเดต projects.json: entry ที่โฟลเดอร์ตาย้ายสำเร็จ (src หาย) = ลบ;
+        # โฟลเดอร์ตายังค้างใน trash/ (rename fail) = เก็บ entry ไว้ purge ซ้ำรอบหน้า
+        kept = [p for p in purged if (TRASH_DIR / p["id"]).is_dir()]
+        _save_projects(live + kept)
+        for name in moved:
+            print(f"[trash] purge (ครบ {TRASH_DAYS} วัน): {name} → {PURGED_DIR.name}/", flush=True)
+    except Exception as e:
+        print(f"[trash] purge error: {e}", flush=True)
+    return moved
 
 
 def _migrate_legacy_data():
@@ -305,7 +369,9 @@ def _auth_gate():
         return None
     if p == "/":
         return None  # index.html เปิดได้ — UI จะโชว์ login/setup overlay เอง
-    return jsonify({"error": "unauthorized", "auth_required": True}), 401
+    resp = jsonify({"error": "unauthorized", "auth_required": True})
+    resp.headers["X-Auth-Required"] = "true"
+    return resp, 401
 
 
 def _set_session_cookie(resp, key):
@@ -3328,6 +3394,8 @@ def api_projects_list():
     active = _active_pid()
     out = []
     for p in lst:
+        if _is_trashed(p):
+            continue  # โปรเจคใน trash → แสดงใน /api/trash เท่านั้น
         root = _proj_root(p["id"])
         nsrc = 0
         sf = root / "sources.json"
@@ -3389,8 +3457,11 @@ def api_project_create():
 def api_project_activate():
     body = request.get_json(silent=True) or {}
     pid = (body.get("id") or "").strip()
-    if not any(p["id"] == pid for p in _load_projects()):
+    hit = next((p for p in _load_projects() if p["id"] == pid), None)
+    if hit is None:
         return jsonify({"error": "ไม่พบโปรเจค"}), 404
+    if _is_trashed(hit):
+        return jsonify({"error": "โปรเจคอยู่ในถังขยะ — กู้คืนก่อนค่อยใช้งาน"}), 400
     ACTIVE_JSON.write_text(json.dumps({"pid": pid}))
     return jsonify({"active": pid})
 
@@ -3415,15 +3486,140 @@ def api_project_rename(pid):
 
 @app.delete("/api/projects/<pid>")
 def api_project_delete(pid):
+    """soft-delete — ย้ายโฟลเดอร์เข้า trash/, เก็บ entry ใน projects.json
+    (ติด deleted_at) → กู้คืนได้ภายใน 30 วัน (ลบจริงเมื่อครบ 30 วัน)"""
     lst = _load_projects()
-    remaining = [p for p in lst if p["id"] != pid]
-    if not remaining:
-        return jsonify({"error": "ต้องมีอย่างน้อย 1 โปรเจค"}), 400
-    _save_projects(remaining)
-    if _active_pid() == pid:
-        ACTIVE_JSON.write_text(json.dumps({"pid": remaining[0]["id"]}))
-    shutil.rmtree(_proj_root(pid), ignore_errors=True)
+    hit = None
+    for p in lst:
+        if p["id"] == pid:
+            hit = p
+            break
+    if hit is None:
+        return jsonify({"error": "ไม่พบโปรเจค"}), 404
+    if _is_trashed(hit):
+        return jsonify({"error": "โปรเจคอยู่ในถังขยะแล้ว"}), 400
+    live_remaining = [p for p in lst if p["id"] != pid and not _is_trashed(p)]
+    if not live_remaining:
+        return jsonify({"error": "ต้องมีอย่างน้อย 1 โปรเจคที่ยังไม่ได้ลบ"}), 400
+    was_active = _active_pid() == pid  # ต้องเช็คก่อนย้ายโฟลเดอร์ (folder check จะ fail หลัง rename)
+    # ย้ายโฟลเดอร์ → trash/ (เก็บข้อมูลจริงไว้ครบ)
+    TRASH_DIR.mkdir(parents=True, exist_ok=True)
+    src = _proj_root(pid)
+    dst = TRASH_DIR / pid
+    if src.is_dir():
+        if dst.exists():
+            shutil.rmtree(dst, ignore_errors=True)  # ไม่ควรเกิดขึ้น — กันชน
+        try:
+            src.rename(dst)
+        except OSError:
+            return jsonify({"error": "ย้ายโปรเจคเข้า trash ไม่ได้"}), 500
+    deleted_at = time.time()
+    hit["deleted_at"] = deleted_at
+    hit["deleted_name"] = hit.get("name")  # จำชื่อตอนลบ (กัน rename ทับ)
+    _save_projects(lst)
+    if was_active:
+        ACTIVE_JSON.write_text(json.dumps({"pid": live_remaining[0]["id"]}))
+    expires_at = deleted_at + TRASH_DAYS * 86400
+    print(f"[trash] delete (soft): {hit.get('name')} → trash/ (ครบ {TRASH_DAYS} วันจะย้ายไป trash_purged/)", flush=True)
+    return jsonify({
+        "ok": True, "active": _active_pid(), "trashed": True,
+        "deleted_at": deleted_at, "expires_at": expires_at, "days": TRASH_DAYS,
+    })
+
+
+@app.get("/api/trash")
+def api_trash_list():
+    """list โปรเจคใน trash — พร้อมวันหมดอายุ + จำนวนวันที่เหลือ."""
+    out = []
+    for p in _load_projects():
+        if not _is_trashed(p):
+            continue
+        deleted_at, expires_at, days_left = _trash_meta(p)
+        # นับ sources/notes (ไฟล์อยู่ใน trash/<pid>/) — sources.json อาจเป็น ciphertext
+        root = TRASH_DIR / p["id"]
+        nsrc = 0
+        sf = root / "sources.json"
+        if sf.exists():
+            try:
+                nsrc = len(json.loads(crypto_store.read_text_file(sf)))
+            except Exception:
+                nsrc = 0
+        nnotes = 0
+        nf = root / "notes.json"
+        if nf.exists():
+            try:
+                nnotes = len(json.loads(nf.read_text(encoding="utf-8")))
+            except Exception:
+                nnotes = 0
+        out.append({
+            "id": p["id"],
+            "name": p.get("deleted_name") or p.get("name"),
+            "n_sources": nsrc,
+            "n_notes": nnotes,
+            "deleted_at": deleted_at,
+            "expires_at": expires_at,
+            "days_left": days_left,
+        })
+    out.sort(key=lambda x: x.get("deleted_at") or 0, reverse=True)
+    return jsonify({"projects": out, "days": TRASH_DAYS})
+
+
+def _trash_entry(pid):
+    """คืน entry ของ trash + โฟลเดอร์จริง (data/trash/<pid>)."""
+    for p in _load_projects():
+        if p["id"] == pid and _is_trashed(p):
+            return p
+    return None
+
+
+@app.post("/api/projects/<pid>/restore")
+def api_project_restore(pid):
+    """กู้คืนโปรเจคจาก trash → กลับมาใช้งานปกติ (ลบ deleted_at)."""
+    p = _trash_entry(pid)
+    if p is None:
+        return jsonify({"error": "ไม่พบโปรเจคในถังขยะ"}), 404
+    src = TRASH_DIR / pid
+    dst = _proj_root(pid)
+    if not src.is_dir():
+        return jsonify({"error": "ไม่พบโฟลเดอร์ข้อมูล (อาจถูกลบไปแล้ว)"}), 404
+    if dst.exists():
+        return jsonify({"error": "มีโปรเจค id เดิมอยู่แล้ว — ลบออกก่อน"}), 409
+    try:
+        src.rename(dst)
+    except OSError:
+        return jsonify({"error": "กู้คืนโฟลเดอร์ไม่ได้"}), 500
+    lst = _load_projects()
+    for q in lst:
+        if q["id"] == pid:
+            q.pop("deleted_at", None)
+    _save_projects(lst)
+    print(f"[trash] restore: {p.get('name')} ← trash/", flush=True)
+    return jsonify({"ok": True, "project": p})
+
+
+@app.delete("/api/projects/<pid>/permanent")
+def api_project_permanent(pid):
+    """ลบจริงถาวร (ลบโฟลเดอร์ใน trash + entry) — ใช้เมื่อกด 'ลบถาวร' ใน trash."""
+    p = _trash_entry(pid)
+    if p is None:
+        return jsonify({"error": "ไม่พบโปรเจคในถังขยะ"}), 404
+    was_active = _active_pid() == pid
+    shutil.rmtree(TRASH_DIR / pid, ignore_errors=True)
+    lst = [x for x in _load_projects() if x["id"] != pid]
+    _save_projects(lst)
+    if was_active:
+        # active.json ชี้มาที่โปรเจคนี้ → ย้ายไป live project แรก (กัน dangling)
+        nxt = next((x["id"] for x in lst if not _is_trashed(x)), None)
+        ACTIVE_JSON.write_text(json.dumps({"pid": nxt if nxt else "default"}))
+    print(f"[trash] permanent delete: {p.get('name')}", flush=True)
     return jsonify({"ok": True, "active": _active_pid()})
+
+
+@app.post("/api/trash/purge")
+def api_trash_purge():
+    """purge trash ที่ครบ 30 วัน (เรียกจาก UI/สคริปต์ได้ นอกเหนือจากตอน start)."""
+    moved = _purge_expired_trash()
+    return jsonify({"ok": True, "purged": moved})
 
 
 @app.get("/api/projects/<pid>/export")
@@ -3598,4 +3794,5 @@ if __name__ == "__main__":
     print(f"SearchBook: http://localhost:{port}   (LM Studio: {LM_STUDIO_URL})")
     _v = _bump_sb_version()  # +1 ทุกครั้งที่ (re)start จริง (ไม่ bump ตอน import/เทส)
     print(f"SearchBook ver {_v}")
+    _purge_expired_trash()  # trash ที่ครบ 30 วัน → trash_purged/ (ตอน start จริงเท่านั้น)
     app.run(host="127.0.0.1", port=port, debug=False, threaded=True)

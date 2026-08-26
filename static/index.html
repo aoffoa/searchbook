@@ -370,7 +370,7 @@ input,textarea,select{font:inherit;color:var(--fg)}
 #toast.err{border-color:var(--bad);color:var(--bad)}
 
 /* project list (left pane) */
-.proj-list{display:flex;flex-direction:column;gap:8px;padding:12px}
+.proj-list{display:flex;flex-direction:column;gap:8px;padding:12px;flex:1;min-height:0;overflow-y:auto}
 .proj-row{background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;transition:all .15s;position:relative}
 .proj-row:hover{border-color:var(--accent)}
 .proj-row.active{background:var(--bg4);border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
@@ -421,6 +421,25 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
 .proj-empty{text-align:center;color:var(--muted);font-size:12.5px;padding:24px 12px;line-height:1.7}
 .proj-new-btn{width:100%;padding:10px;border:1px dashed var(--line);border-radius:10px;background:none;color:var(--muted);font-size:12.5px;cursor:pointer;transition:all .15s}
 .proj-new-btn:hover{border-color:var(--accent);color:var(--fg);background:var(--bg3)}
+/* ---------- 🗑 ถังขยะ (trash 30 วัน) ---------- */
+#projPane{display:flex;flex-direction:column}
+.trash-sec{border-top:1px solid var(--line);padding:10px 12px 12px;flex-shrink:0}
+.trash-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--muted);cursor:pointer;user-select:none}
+.trash-head .th-caret{font-size:9px;transition:transform .15s}
+.trash-head.open .th-caret{transform:rotate(90deg)}
+.trash-head .th-cnt{margin-left:auto;font-weight:400;font-size:10.5px;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:1px 7px}
+.trash-list{display:none;flex-direction:column;gap:6px;margin-top:8px;max-height:220px;overflow-y:auto}
+.trash-list.open{display:flex}
+.trash-row{background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:8px 10px}
+.trash-row .tr-top{display:flex;align-items:center;gap:6px}
+.trash-row .tr-name{font-weight:600;font-size:12.5px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.trash-row .tr-days{font-size:10px;color:var(--bad);white-space:nowrap;flex-shrink:0}
+.trash-row .tr-meta{font-size:10.5px;color:var(--muted);margin-top:3px}
+.trash-row .tr-actions{display:flex;gap:5px;margin-top:7px}
+.trash-row .tr-btn{flex:1;font-size:11px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg3);color:var(--fg);cursor:pointer;font-family:inherit;transition:all .15s}
+.trash-row .tr-btn:hover{border-color:var(--accent);color:var(--accent)}
+.trash-row .tr-btn.danger:hover{border-color:var(--bad);color:var(--bad)}
+.trash-empty{font-size:11px;color:var(--muted);text-align:center;padding:8px 0}
 @media (max-width:1200px){
   #app{grid-template-columns:220px minmax(0,1fr) 300px}
   #app.src-collapsed{grid-template-columns:220px minmax(0,1fr) 46px}
@@ -476,6 +495,14 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
       <button class="mini-btn" id="projNewBtn" title="สร้างโปรเจคใหม่">＋</button>
     </div>
     <div class="proj-list" id="projList"></div>
+    <div class="trash-sec">
+      <div class="trash-head" id="trashHead">
+        <span class="th-caret">▶</span>
+        <span>🗑 ถังขยะ</span>
+        <span class="th-cnt" id="trashCnt" style="display:none"></span>
+      </div>
+      <div class="trash-list" id="trashList"></div>
+    </div>
   </section>
 
   <!-- ══════════ กลาง: ถาม AI / ค้นหา ══════════ -->
@@ -759,17 +786,18 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
   <div class="modal" style="width:min(440px,92vw)">
     <div class="modal-head"><h3>⚠️ ยืนยันการลบโปรเจค</h3><button class="modal-close" data-close>✕</button></div>
     <div class="modal-body">
-      <div style="font-size:13.5px;line-height:1.7">กำลังจะลบโปรเจค <b id="delProjName" style="color:var(--bad)"></b> ออกไปถาวร</div>
+      <div style="font-size:13.5px;line-height:1.7">กำลังจะย้ายโปรเจค <b id="delProjName" style="color:var(--bad)"></b> ไปยัง <b>ถังขยะ</b></div>
       <div class="file-hint" id="delProjMeta"></div>
       <div class="dropzone" style="border-color:var(--bad);color:var(--bad);cursor:default;padding:14px;font-size:12.5px">
         <span style="font-size:18px;display:block;margin-bottom:6px">🗑</span>
-        แหล่งข้อมูล โน้ต ไฟล์ และบทสนทนาทั้งหมดในโปรเจคนี้อาจ<b>กู้คืนไม่ได้</b>
+        โปรเจคจะอยู่ใน<b>ถังขยะ 30 วัน</b> — กู้คืนได้ตลอดเวลาจากเมนูถังขยะ<br>
+        เมื่อครบ 30 วัน ข้อมูลจะถูกย้ายไปเก็บรอการลบถาวร
       </div>
     </div>
     <div class="modal-foot">
       <span class="err" id="errDelProj"></span>
       <button class="btn-ghost" data-close>ยกเลิก</button>
-      <button class="btn-danger" id="delProjConfirm">ลบโปรเจค</button>
+      <button class="btn-danger" id="delProjConfirm">ย้ายไปถังขยะ</button>
     </div>
   </div>
 </div>
@@ -1001,7 +1029,17 @@ async function api(url, opts={}, ondata=null){
   const r = await fetch(url, init);
   if(!r.ok){
     let msg = r.statusText;
-    try{ const j = await r.json(); msg = j.error || j.message || msg; if(j && j.auth_required) authNeedLogin(); }catch(e){}
+    let authReq = false;
+    try{
+      const j = await r.json();
+      msg = j.error || j.message || msg;
+      authReq = !!(j && j.auth_required);
+    }catch(e){}
+    if(authReq){
+      // 401 = session หมด → เด้ง lock screen เสมอ + แจ้งชัด (เนื้อหาในฟอร์มยังอยู่ — ไม่เคลียร์)
+      authNeedLogin();
+      throw new Error("session หมดอายุหรือเปลี่ยนรหัสผ่านแล้ว — กรุณาเข้าสู่ระบบใหม่อีกครั้ง (เนื้อหาที่คุณกรอกไว้ยังอยู่ในฟอร์ม)");
+    }
     throw new Error(msg);
   }
   if(ondata){
@@ -1062,7 +1100,12 @@ function setWarmup(show, text){
 async function loadModels(){
   let d;
   try{ d = await api("/api/lm/status"); }
-  catch(e){ d = {up:false, loaded:[]}; }
+  catch(e){
+    // 401 (session หมด) → stop polling ทันที: lock screen เด้งแล้วจาก authNeedLogin(),
+    // poll ต่อจะ spam 401 ทุก 5 วิ (zombie storm) — จะ resume ใหม่ตอน login สำเร็จ
+    if(authState.enabled && !authState.authenticated && authState.setup === false && _authLockEl() && !_authLockEl().classList.contains("hide")) return;
+    d = {up:false, loaded:[]};
+  }
   if(!d.up){
     $("#lmDot").classList.remove("up");
     $("#modelBar").style.opacity = .5;
@@ -2002,6 +2045,7 @@ async function loadProjects(){
   const changed = currentProjectId !== (active ? active.id : null);
   if(active){ currentProjectId = active.id; }
   renderProjList();
+  loadTrash();
   if(changed){
     // สลับโปรเจค (หรือ init) — รีเซ็ต state ทุกอย่างให้ชี้ที่โปรเจคใหม่
     selectedSource = lsGet("sel", null);
@@ -2047,6 +2091,102 @@ function renderProjList(){
   if(nb) nb.onclick = openNewProject;
 }
 
+/* ═══════════════ 🗑 ถังขยะ (soft-delete 30 วัน) ═══════════════ */
+let trashProjects = [];
+
+function trashDaysLeft(d){
+  if(!d.deleted_at) return null;
+  // server ส่ง epoch วินาที → แปลงเป็น ms
+  const exp = (d.expires_at || 0) * 1000;
+  const left = exp - Date.now();
+  return Math.max(0, Math.ceil(left / 86400000));
+}
+function fmtThaiDate(epochSec){
+  if(!epochSec) return "";
+  const dt = new Date(epochSec * 1000);
+  return dt.toLocaleDateString("th-TH", {day:"numeric", month:"short", year:"numeric"});
+}
+
+async function loadTrash(){
+  try{
+    const d = await api("/api/trash");
+    trashProjects = d.projects || [];
+  }catch(e){
+    trashProjects = [];
+  }
+  renderTrash();
+}
+
+function renderTrash(){
+  const cnt = $("#trashCnt"), list = $("#trashList");
+  if(trashProjects.length){
+    cnt.style.display = "";
+    cnt.textContent = trashProjects.length;
+  }else{
+    cnt.style.display = "none";
+  }
+  if(!list.classList.contains("open")) return; // ยังไม่ expand — ไม่ต้อง render
+  if(!trashProjects.length){
+    list.innerHTML = '<div class="trash-empty">ไม่มีโปรเจคในถังขยะ</div>';
+    return;
+  }
+  list.innerHTML = trashProjects.map(p => {
+    const days = trashDaysLeft(p);
+    const daysTxt = days==null ? "" : (days === 0 ? "กำลังจะถูกลบ" : "เหลือ " + days + " วัน");
+    const meta = (p.n_sources ? p.n_sources + " แหล่งข้อมูล" : "ไม่มีแหล่งข้อมูล") +
+      (p.n_notes ? " · " + p.n_notes + " โน้ต" : "") +
+      (p.deleted_at ? " · ลบเมื่อ " + fmtThaiDate(p.deleted_at) : "");
+    return '<div class="trash-row" data-tpid="' + esc(p.id) + '">' +
+      '<div class="tr-top"><span class="tr-name">' + esc(p.name) + '</span>' +
+      '<span class="tr-days">' + esc(daysTxt) + '</span></div>' +
+      '<div class="tr-meta">' + esc(meta) + '</div>' +
+      '<div class="tr-actions">' +
+        '<button class="tr-btn" data-restore="' + esc(p.id) + '">↩ กู้คืน</button>' +
+        '<button class="tr-btn danger" data-perm="' + esc(p.id) + '">🗑 ลบถาวร</button>' +
+      '</div></div>';
+  }).join("");
+  list.querySelectorAll("[data-restore]").forEach(b=>{
+    b.onclick = (e)=>{ e.stopPropagation(); restoreProject(b.dataset.restore); };
+  });
+  list.querySelectorAll("[data-perm]").forEach(b=>{
+    b.onclick = (e)=>{ e.stopPropagation(); permanentDeleteProject(b.dataset.perm); };
+  });
+}
+
+function restoreProject(pid){
+  const p = trashProjects.find(x=>x.id===pid);
+  api("/api/projects/" + pid + "/restore", {method:"POST"})
+    .then(d=>{
+      if(d.error){ toast(d.error, "err"); return; }
+      toast("กู้คืนโปรเจค \"" + (p ? p.name : "") + "\" แล้ว", "ok");
+      currentProjectId = null; // บังคับ switch ไปโปรเจคที่กู้คืน
+      loadProjects();
+    })
+    .catch(err=>toast("กู้คืนไม่สำเร็จ: " + err.message, "err"));
+}
+
+function permanentDeleteProject(pid){
+  const p = trashProjects.find(x=>x.id===pid);
+  const nm = p ? p.name : pid;
+  if(!confirm('ลบโปรเจค "' + nm + '" ออกไปถาวร?\nแหล่งข้อมูล โน้ต ไฟล์ และบทสนทนาทั้งหมดจะกู้คืนไม่ได้')) return;
+  api("/api/projects/" + pid + "/permanent", {method:"DELETE"})
+    .then(d=>{
+      if(d.error){ toast(d.error, "err"); return; }
+      toast("ลบโปรเจค \"" + nm + "\" ออกไปถาวรแล้ว", "ok");
+      loadTrash();
+    })
+    .catch(err=>toast("ลบถาวรไม่สำเร็จ: " + err.message, "err"));
+}
+
+document.addEventListener("DOMContentLoaded", ()=>{
+  const th = $("#trashHead");
+  if(th) th.onclick = ()=>{
+    const open = $("#trashList").classList.toggle("open");
+    th.classList.toggle("open", open);
+    if(open) renderTrash();
+  };
+});
+
 $("#projNewBtn").onclick = openNewProject;
 
 async function switchProject(pid){
@@ -2080,7 +2220,7 @@ $("#delProjConfirm").onclick = async ()=>{
     const d = await api("/api/projects/" + pid, {method:"DELETE"});
     closeModals();
     await loadProjects();
-    toast("ลบโปรเจคแล้ว" + (d.active ? " — สลับไปโปรเจคแรก" : ""));
+    toast("ย้ายโปรเจคไปถังขยะแล้ว" + (d.active ? " — สลับไปโปรเจคแรก" : "") + " (กู้คืนได้ 30 วัน)", "ok");
   }catch(e){
     $("#errDelProj").textContent = e.message;
   }finally{
@@ -2530,7 +2670,9 @@ function _authLockEl(){ return $("#authLock"); }
 function authSetErr(msg){ const e = $("#authErr"); e.textContent = msg || ""; }
 function authNeedLogin(){
   // 401 จาก api → session หมดอายุ/เปลี่ยนรหัสแล้ว → กลับ lock screen (login mode)
-  if(!authState.enabled) return;
+  // (ห้าม skip แม้ tab จะ boot ก่อน auth ถูกตั้ง — นั่นคือช่องโหว่ที่ทำให้ save เงียบหาย)
+  authState.enabled = true;
+  authState.authenticated = false;
   authState.setup = false;
   _authLockEl().classList.remove("hide");
   $("#authTitle").textContent = "เข้าสู่ระบบ SearchBook";
@@ -2559,6 +2701,7 @@ async function _authSubmit(){
     authState.enabled = true; authState.authenticated = true; authState.setup = false;
     _authLockEl().classList.add("hide");
     $("#authPw").value = ""; $("#authPw2").value = "";
+    loadModels();  // resume LM polling (ถูกพักตอน lock)
     await loadProjects();
     initChatHistory();
   }catch(e){
@@ -2667,6 +2810,7 @@ async function _authTidLogin(){
     authState.enabled = true; authState.authenticated = true;
     $("#authPw").value = "";
     _authLockEl().classList.add("hide");
+    loadModels();  // resume LM polling (ถูกพักตอน lock)
     await loadProjects();
     initChatHistory();
     toast("เข้าระบบด้วย Touch ID แล้ว");

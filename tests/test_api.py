@@ -43,7 +43,7 @@ class SearchBookAPITest(unittest.TestCase):
 
         self.saved = {k: getattr(server, k) for k in (
             "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
-            "AUTH_JSON", "VERSION_FILE")}
+            "AUTH_JSON", "VERSION_FILE", "TRASH_DIR", "PURGED_DIR")}
         server.DATA = self.sandbox
         server.PROJECTS_DIR = self.projs
         server.PROJECTS_JSON = self.sandbox / "projects.json"
@@ -52,6 +52,8 @@ class SearchBookAPITest(unittest.TestCase):
         server.AUTH_JSON = self.sandbox / "auth.json"  # ไม่มี password → gate open (ไม่แตะ auth.json จริง)
         server.VERSION_FILE = self.sandbox / "VERSION"
         server.VERSION_FILE.write_text("1\n", encoding="utf-8")
+        server.TRASH_DIR = self.sandbox / "trash"
+        server.PURGED_DIR = self.sandbox / "trash_purged"
 
         # isolate encryption: tests seed/verify plaintext JSON ตรง ๆ
         # → pin key=None (degrade mode) — restore ใน tearDown
@@ -120,12 +122,31 @@ class SearchBookAPITest(unittest.TestCase):
         self.assertEqual(r.get_json()["project"]["name"], "ชื่อใหม่")
         self.assertEqual(self.c.put("/api/projects/sb-b", json={"name": "  "}).status_code, 400)
 
-    def test_project_delete(self):
+    def test_project_delete_soft(self):
+        # soft-delete — โฟลเดอร์ย้ายเข้า trash/, entry คงอยู่ใน projects.json ติด deleted_at
         r = self.c.delete("/api/projects/sb-b")
         self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertTrue(d["trashed"])
+        self.assertEqual(d["days"], 30)
+        self.assertTrue(d["deleted_at"] > 0)
+        self.assertEqual(d["active"], "sb-a")
+        # โฟลเดอร์เดิมหาย, โฟลเดอร์ trash มี + sources.json ยังอยู่ครบ
         self.assertFalse((self.projs / "sb-b").exists())
-        self.assertEqual(r.get_json()["active"], "sb-a")
-        # deleting the last remaining project must be refused
+        trashb = server.DATA / "trash" / "sb-b"
+        self.assertTrue(trashb.is_dir())
+        self.assertTrue((trashb / "sources.json").exists())
+        # entry ยังอยู่ใน projects.json ติด deleted_at
+        lst = json.loads(server.PROJECTS_JSON.read_text(encoding="utf-8"))
+        b = next(x for x in lst if x["id"] == "sb-b")
+        self.assertGreater(b["deleted_at"], 0)
+        # list /api/projects ไม่แสดงโปรเจคใน trash
+        ids = [p["id"] for p in self.c.get("/api/projects").get_json()["projects"]]
+        self.assertNotIn("sb-b", ids)
+        self.assertIn("sb-a", ids)
+        # ลบซ้ำ → 400 (อยู่ใน trash แล้ว)
+        self.assertEqual(self.c.delete("/api/projects/sb-b").status_code, 400)
+        # deleting the last remaining LIVE project must be refused
         self.assertEqual(self.c.delete("/api/projects/sb-a").status_code, 400)
 
     def test_project_export_zip(self):
@@ -389,6 +410,252 @@ class SearchBookAPITest(unittest.TestCase):
     def test_digest_unknown_pid_404(self):
         r = self.c.get("/api/digest?pid=zzz-nope")
         self.assertEqual(r.status_code, 404)
+
+
+# ================= Trash (soft-delete 30 วัน) tests =================
+# DELETE /api/projects/<pid> = soft-delete (โฟลเดอร์ → data/trash/, entry ติด
+# deleted_at ใน projects.json). กู้คืนได้ via /restore, ลบจริง via /permanent,
+# และ auto-purge เมื่อครบ 30 วัน (โฟลเดอร์ → data/trash_purged/ + entry หาย).
+# ทุก test ใช้ sandbox — ไม่แตะ data/ จริง.
+
+class SearchBookTrashTest(unittest.TestCase):
+    def setUp(self):
+        self.sandbox = Path(tempfile.mkdtemp(prefix="searchbook-trash-test-"))
+        self.projs = self.sandbox / "projects"
+        self.projs.mkdir(parents=True)
+        self.saved = {k: getattr(server, k) for k in (
+            "DATA", "PROJECTS_DIR", "PROJECTS_JSON", "ACTIVE_JSON", "BACKUP_DIR",
+            "AUTH_JSON", "TRASH_DIR", "PURGED_DIR")}
+        server.DATA = self.sandbox
+        server.PROJECTS_DIR = self.projs
+        server.PROJECTS_JSON = self.sandbox / "projects.json"
+        server.ACTIVE_JSON = self.sandbox / "active.json"
+        server.BACKUP_DIR = self.sandbox / "backups"
+        server.AUTH_JSON = self.sandbox / "auth.json"  # gate open
+        server.TRASH_DIR = self.sandbox / "trash"
+        server.PURGED_DIR = self.sandbox / "trash_purged"
+
+        import crypto_store
+        self.saved_enc_key = crypto_store.get_key()
+        crypto_store.set_key(None)
+
+        # seed 2 projects with content (sources + notes)
+        for pid, name in (("t-a", "Trash A"), ("t-b", "Trash B")):
+            root = self.projs / pid
+            for sub in ("text", "chunks", "images", "audio", "video", "jobs", "other"):
+                (root / sub).mkdir(parents=True)
+            (root / "sources.json").write_text(
+                json.dumps([{"id": "s1", "name": "src", "type": "text"}],
+                           ensure_ascii=False), encoding="utf-8")
+            (root / "notes.json").write_text("[]", encoding="utf-8")
+            (root / "text" / "doc.txt").write_text("content-" + pid, encoding="utf-8")
+        server.PROJECTS_JSON.write_text(json.dumps([
+            {"id": "t-a", "name": "Trash A", "created_at": 1},
+            {"id": "t-b", "name": "Trash B", "created_at": 2},
+        ], ensure_ascii=False), encoding="utf-8")
+        server.ACTIVE_JSON.write_text(json.dumps({"pid": "t-a"}), encoding="utf-8")
+        self.c = server.app.test_client()
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(server, k, v)
+        import crypto_store
+        crypto_store.set_key(getattr(self, "saved_enc_key", None))
+        shutil.rmtree(self.sandbox, ignore_errors=True)
+
+    def _projects_json(self):
+        return json.loads(server.PROJECTS_JSON.read_text(encoding="utf-8"))
+
+    def _trash_by_id(self, pid):
+        return next((p for p in self.c.get("/api/trash").get_json()["projects"]
+                     if p["id"] == pid), None)
+
+    def test_trash_empty_initially(self):
+        d = self.c.get("/api/trash").get_json()
+        self.assertEqual(d["projects"], [])
+        self.assertEqual(d["days"], 30)
+
+    def test_delete_moves_folder_and_flags_entry(self):
+        r = self.c.delete("/api/projects/t-b")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["trashed"])
+        self.assertFalse((self.projs / "t-b").exists())
+        self.assertTrue((server.TRASH_DIR / "t-b" / "sources.json").exists())
+        self.assertEqual((server.TRASH_DIR / "t-b" / "text" / "doc.txt")
+                         .read_text(encoding="utf-8"), "content-t-b")
+        b = next(p for p in self._projects_json() if p["id"] == "t-b")
+        self.assertGreater(b["deleted_at"], 0)
+        self.assertEqual(b["deleted_name"], "Trash B")
+        self.assertNotIn("t-b", [p["id"] for p in
+                                 self.c.get("/api/projects").get_json()["projects"]])
+
+    def test_trash_list_shape_and_counts(self):
+        self.c.delete("/api/projects/t-b")
+        t = self._trash_by_id("t-b")
+        self.assertIsNotNone(t)
+        self.assertEqual(t["name"], "Trash B")
+        self.assertEqual(t["n_sources"], 1)
+        self.assertEqual(t["n_notes"], 0)
+        self.assertGreater(t["deleted_at"], 0)
+        self.assertGreater(t["expires_at"], t["deleted_at"])
+        self.assertEqual(t["days_left"], 30)
+
+    def test_trash_sorted_newest_first(self):
+        self.c.delete("/api/projects/t-b")
+        time.sleep(1.1)  # ให้ deleted_at ต่างกันชัด (sort key)
+        # สร้าง + ลบ t-c (สร้างใหม่ id สุ่ม)
+        r = self.c.post("/api/projects", json={"name": "Trash C"}).get_json()
+        pidc = r["project"]["id"]
+        self.c.delete("/api/projects/" + pidc)
+        ids = [p["id"] for p in self.c.get("/api/trash").get_json()["projects"]]
+        self.assertEqual(ids[0], pidc)
+        self.assertEqual(ids[1], "t-b")
+
+    def test_restore_roundtrip(self):
+        self.c.delete("/api/projects/t-b")
+        # ข้อมูลใน trash ยังครบ
+        self.assertTrue((server.TRASH_DIR / "t-b" / "text" / "doc.txt").exists())
+        r = self.c.post("/api/projects/t-b/restore")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        # โฟลเดอร์กลับมาที่เดิม + เนื้อหาครบ
+        self.assertTrue((self.projs / "t-b" / "text" / "doc.txt").exists())
+        self.assertEqual((self.projs / "t-b" / "text" / "doc.txt")
+                         .read_text(encoding="utf-8"), "content-t-b")
+        self.assertFalse((server.TRASH_DIR / "t-b").exists())
+        # entry กลับเป็น live (ไม่มี deleted_at) + กลับมาใน list
+        b = next(p for p in self._projects_json() if p["id"] == "t-b")
+        self.assertNotIn("deleted_at", b)
+        ids = [p["id"] for p in self.c.get("/api/projects").get_json()["projects"]]
+        self.assertIn("t-b", ids)
+        self.assertIsNone(self._trash_by_id("t-b"))
+        # ลบ → restore ซ้ำได้ (cycle)
+        self.c.delete("/api/projects/t-b")
+        self.assertEqual(self.c.post("/api/projects/t-b/restore").status_code, 200)
+
+    def test_restore_errors(self):
+        # ยังไม่ถูก delete → ไม่อยู่ใน trash → 404
+        self.assertEqual(self.c.post("/api/projects/t-b/restore").status_code, 404)
+        self.c.delete("/api/projects/t-b")
+        # entry มีแต่โฟลเดอร์หาย (จำลองถูกลบจาก disk) → 404
+        shutil.rmtree(server.TRASH_DIR / "t-b")
+        self.assertEqual(self.c.post("/api/projects/t-b/restore").status_code, 404)
+
+    def test_restore_conflict_when_live_id_exists(self):
+        self.c.delete("/api/projects/t-b")
+        # จำลองกรณีที่ id ถูกใช้ใหม่ — โฟลเดอร์ projects/t-b มีอยู่แล้ว → 409
+        # (กัน restore ทับข้อมูลของโปรเจคใหม่)
+        (self.projs / "t-b").mkdir(parents=True)
+        self.assertEqual(self.c.post("/api/projects/t-b/restore").status_code, 409)
+        # entry trash ยังอยู่ครบ (ไม่ได้โดนแตะ)
+        self.assertIsNotNone(self._trash_by_id("t-b"))
+
+    def test_permanent_delete(self):
+        self.c.delete("/api/projects/t-b")
+        self.assertTrue((server.TRASH_DIR / "t-b").exists())
+        r = self.c.delete("/api/projects/t-b/permanent")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        # โฟลเดอร์ trash + entry หายจริง
+        self.assertFalse((server.TRASH_DIR / "t-b").exists())
+        self.assertNotIn("t-b", [p["id"] for p in self._projects_json()])
+        self.assertIsNone(self._trash_by_id("t-b"))
+        # โปรเจคอื่นไม่ได้รับผลกระทบ
+        self.assertIn("t-a", [p["id"] for p in self._projects_json()])
+
+    def test_permanent_delete_unknown_404(self):
+        self.assertEqual(self.c.delete("/api/projects/nope/permanent").status_code, 404)
+        # entry อยู่แต่ยังไม่ได้ delete (ไม่ trashed) → 404 เช่นกัน
+        self.assertEqual(self.c.delete("/api/projects/t-a/permanent").status_code, 404)
+
+    def test_purge_moves_expired_to_purged_dir(self):
+        self.c.delete("/api/projects/t-b")
+        # ย้อนเวลา deleted_at กลับไป 31 วัน
+        lst = self._projects_json()
+        for p in lst:
+            if p["id"] == "t-b":
+                p["deleted_at"] = time.time() - 31 * 86400
+        server.PROJECTS_JSON.write_text(json.dumps(lst, ensure_ascii=False),
+                                        encoding="utf-8")
+        moved = server._purge_expired_trash()
+        self.assertIn("Trash B", moved)
+        # โฟลเดอร์ย้าย → trash_purged/ (ข้อมูลยังอยู่ — ไม่ได้ลบ)
+        self.assertFalse((server.TRASH_DIR / "t-b").exists())
+        self.assertTrue((server.PURGED_DIR / "t-b" / "text" / "doc.txt").exists())
+        # entry หายจาก projects.json
+        self.assertNotIn("t-b", [p["id"] for p in self._projects_json()])
+        self.assertIn("t-a", [p["id"] for p in self._projects_json()])
+
+    def test_purge_keeps_recent_and_live(self):
+        # trashed แต่ยังไม่ครบ 30 วัน → อยู่ต่อ; live project ไม่ถูกแตะ
+        self.c.delete("/api/projects/t-b")
+        moved = server._purge_expired_trash()
+        self.assertEqual(moved, [])
+        self.assertIn("t-b", [p["id"] for p in self._projects_json()])
+        self.assertIn("t-a", [p["id"] for p in self._projects_json()])
+        self.assertTrue((server.TRASH_DIR / "t-b").exists())
+
+    def test_purge_endpoint(self):
+        self.c.delete("/api/projects/t-b")
+        r = self.c.post("/api/trash/purge")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["purged"], [])
+        # ย้อนเวลา 31 วัน แล้ว purge ผ่าน endpoint
+        lst = self._projects_json()
+        for p in lst:
+            if p["id"] == "t-b":
+                p["deleted_at"] = time.time() - 31 * 86400
+        server.PROJECTS_JSON.write_text(json.dumps(lst, ensure_ascii=False),
+                                        encoding="utf-8")
+        r = self.c.post("/api/trash/purge")
+        self.assertEqual(r.get_json()["purged"], ["Trash B"])
+        self.assertTrue((server.PURGED_DIR / "t-b").is_dir())
+
+    def test_purge_keeps_entry_when_rename_fails(self):
+        # สร้าง collision ที่ trash_purged/ ทิ้งไว้ก่อน → rename ไม่ลง →
+        # entry ต้องถูกเก็บไว้ purge ซ้ำรอบหน้า (ข้อมูลไม่หลุด)
+        self.c.delete("/api/projects/t-b")
+        lst = self._projects_json()
+        for p in lst:
+            if p["id"] == "t-b":
+                p["deleted_at"] = time.time() - 31 * 86400
+        server.PROJECTS_JSON.write_text(json.dumps(lst, ensure_ascii=False),
+                                        encoding="utf-8")
+        (server.PURGED_DIR / "t-b").mkdir(parents=True)  # collision
+        server._purge_expired_trash()
+        self.assertIn("t-b", [p["id"] for p in self._projects_json()],
+                      "entry must be kept for next purge attempt")
+        self.assertTrue((server.TRASH_DIR / "t-b").exists(),
+                        "source data must survive a failed rename")
+
+    def test_permanent_delete_active_reassigns_active(self):
+        # active ชี้ที่ t-b (live) → delete (active.json ถูกย้ายไป t-a) → permanent
+        server.ACTIVE_JSON.write_text(json.dumps({"pid": "t-b"}), encoding="utf-8")
+        self.c.delete("/api/projects/t-b")
+        self.assertEqual(json.loads(server.ACTIVE_JSON.read_text())["pid"], "t-a")
+        r = self.c.delete("/api/projects/t-b/permanent")
+        self.assertEqual(r.status_code, 200)
+        # active.json ต้องไม่ dangling (ชี้ไป live project)
+        ap = json.loads(server.ACTIVE_JSON.read_text())["pid"]
+        self.assertIn(ap, [p["id"] for p in self._projects_json()])
+
+    def test_activate_trashed_refused(self):
+        self.c.delete("/api/projects/t-b")
+        r = self.c.post("/api/projects/activate", json={"id": "t-b"})
+        self.assertEqual(r.status_code, 400)
+        # active ไม่ถูกเปลี่ยน
+        self.assertEqual(json.loads(server.ACTIVE_JSON.read_text())["pid"], "t-a")
+
+    def test_active_pid_fallback_when_dangling(self):
+        # active.json ชี้ไป pid ที่หายไปแล้ว → fallback ไป live project แรก
+        server.ACTIVE_JSON.write_text(json.dumps({"pid": "zzz-gone"}),
+                                      encoding="utf-8")
+        self.assertEqual(server._active_pid(), "t-a")
+        # ไม่มี live เลย (ทั้งคู่ trashed — set ตรง ๆ กัน guard สุดท้าย) → "default"
+        lst = self._projects_json()
+        for p in lst:
+            p["deleted_at"] = time.time()
+        server.PROJECTS_JSON.write_text(json.dumps(lst, ensure_ascii=False),
+                                        encoding="utf-8")
+        self.assertEqual(server._active_pid(), "default")
 
 
 # ================= Encryption-at-rest tests =================
