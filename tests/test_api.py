@@ -305,6 +305,195 @@ class SearchBookAPITest(unittest.TestCase):
         srcs = json.loads((self.projs / "sb-a" / "sources.json").read_text(encoding="utf-8"))
         self.assertEqual(len(srcs), 2)
 
+    # ---------- r3: แก้ไขแหล่งข้อมูล (PATCH /api/sources/<sid>) ----------
+    def _seed_url_source(self, pid="sb-a", sid="sburl0001", url="https://x.example.com", **extra):
+        src = {"id": sid, "name": "url src", "type": "url", "url": url,
+               "chars": 10, "added_at": "2026-01-01 00:00"}
+        src.update(extra)
+        (self.projs / pid / "sources.json").write_text(
+            json.dumps([src], ensure_ascii=False), encoding="utf-8")
+        (self.projs / pid / "text" / f"{sid}.txt").write_text(
+            "เนื้อหาเดิมที่ยาวพอสำหรับทดสอบ", encoding="utf-8")
+        return src
+
+    def test_patch_source_name_tags(self):
+        r = self.c.post("/api/sources", json={
+            "kind": "text", "name": "เก่า", "text": "เนื้อหาข้อความเดิมที่ยาวพอ"})
+        sid = r.get_json()["source"]["id"]
+        r = self.c.patch(f"/api/sources/{sid}", json={"name": "ใหม่", "tags": ["a", "b"]})
+        self.assertEqual(r.status_code, 200)
+        src = r.get_json()["source"]
+        self.assertEqual(src["name"], "ใหม่")
+        self.assertEqual(src["tags"], ["a", "b"])
+        # tags ว่าง → เคลียร์ tags
+        r = self.c.patch(f"/api/sources/{sid}", json={"tags": ""})
+        self.assertNotIn("tags", r.get_json()["source"])
+
+    def test_patch_source_text_reindexes(self):
+        r = self.c.post("/api/sources", json={
+            "kind": "text", "name": "t", "text": "เนื้อหาเก่าที่ยาวพอสำหรับทดสอบ"})
+        sid = r.get_json()["source"]["id"]
+        # สร้าง chunk cache จากเนื้อหาเก่าก่อน
+        chunks = server.get_chunks(sid)
+        self.assertTrue(chunks)
+        r = self.c.patch(f"/api/sources/{sid}", json={"text": "เนื้อหาใหม่ที่ยาวพอ"})
+        self.assertEqual(r.status_code, 200)
+        # chunk cache เก่าต้องถูกล้าง แล้ว build ใหม่จากเนื้อใหม่
+        self.assertFalse(
+            (server.PROJECTS_DIR / "sb-a" / "chunks" / f"{sid}.json").exists())
+        chunks2 = server.get_chunks(sid)
+        self.assertEqual(chunks2[0]["text"], "เนื้อหาใหม่ที่ยาวพอ")
+
+    def test_patch_source_url_refetches(self):
+        sid = self._seed_url_source(url="https://old.example.com")["id"]
+        orig = server._refetch_url_source
+        server._refetch_url_source = lambda src: ("เนื้อหาใหม่จาก URL ใหม่", None)
+        try:
+            r = self.c.patch(f"/api/sources/{sid}", json={"url": "https://new.example.com"})
+        finally:
+            server._refetch_url_source = orig
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertTrue(j["refetched"])
+        self.assertEqual(j["source"]["url"], "https://new.example.com")
+        self.assertIn("fetched_at", j["source"])
+        self.assertEqual(
+            (self.projs / "sb-a" / "text" / f"{sid}.txt").read_text(encoding="utf-8"),
+            "เนื้อหาใหม่จาก URL ใหม่")
+        self.assertFalse(
+            (self.projs / "sb-a" / "chunks" / f"{sid}.json").exists())
+
+    def test_patch_url_refetch_failure_keeps_old(self):
+        sid = self._seed_url_source(sid="sburl0002")["id"]
+        orig = server._refetch_url_source
+        server._refetch_url_source = lambda src: (None, "ดึง URL ไม่ได้: DNS")
+        try:
+            r = self.c.patch(f"/api/sources/{sid}", json={"url": "https://bad.example.com"})
+        finally:
+            server._refetch_url_source = orig
+        self.assertEqual(r.status_code, 502)
+        # เนื้อหาเดิมไม่หาย + URL ไม่ได้ถูกเปลี่ยน
+        self.assertEqual(
+            (self.projs / "sb-a" / "text" / f"{sid}.txt").read_text(encoding="utf-8"),
+            "เนื้อหาเดิมที่ยาวพอสำหรับทดสอบ")
+        srcs = json.loads(
+            (self.projs / "sb-a" / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual(srcs[0]["url"], "https://x.example.com")
+
+    def test_patch_auto_flag_toggle(self):
+        sid = self._seed_url_source(sid="sburl0003")["id"]
+        r = self.c.patch(f"/api/sources/{sid}", json={"auto": True})
+        self.assertTrue(r.get_json()["source"].get("auto"))
+        r = self.c.patch(f"/api/sources/{sid}", json={"auto": False})
+        self.assertNotIn("auto", r.get_json()["source"])
+        # text source — auto ถูก ignore
+        r2 = self.c.post("/api/sources", json={
+            "kind": "text", "name": "t", "text": "เนื้อหาข้อความที่ยาวพอ"})
+        sid2 = r2.get_json()["source"]["id"]
+        r3 = self.c.patch(f"/api/sources/{sid2}", json={"auto": True})
+        self.assertNotIn("auto", r3.get_json()["source"])
+
+    def test_patch_source_errors(self):
+        self.assertEqual(
+            self.c.patch("/api/sources/nope", json={"name": "x"}).status_code, 404)
+        self.assertEqual(
+            self.c.patch("/api/sources/nope", json={}).status_code, 400)
+        r = self.c.post("/api/sources", json={
+            "kind": "text", "name": "t", "text": "เนื้อหาข้อความที่ยาวพอ"})
+        sid = r.get_json()["source"]["id"]
+        self.assertEqual(
+            self.c.patch(f"/api/sources/{sid}", json={"name": "  "}).status_code, 400)
+        self.assertEqual(
+            self.c.patch(f"/api/sources/{sid}", json={"text": "  "}).status_code, 400)
+
+    # ---------- r1: auto refresh แหล่ง URL (background loop) ----------
+    def test_add_url_source_auto_flag(self):
+        class FakeResp:
+            headers = {"Content-Type": "text/html; charset=utf-8"}
+            text = "<html><head><title>test page</title></head><body>" + "A" * 200 + "</body></html>"
+
+            def raise_for_status(self):
+                pass
+        orig = server.requests.get
+        server.requests.get = lambda *a, **k: FakeResp()
+        try:
+            r = self.c.post("/api/sources", json={
+                "kind": "url", "url": "https://example.com/p", "auto": True})
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(r.get_json()["source"].get("auto"))
+            r = self.c.post("/api/sources", json={
+                "kind": "url", "url": "https://example.com/q", "auto": False})
+        finally:
+            server.requests.get = orig
+        self.assertFalse(r.get_json()["source"].get("auto"))
+
+    def test_auto_refresh_tick_updates_all_projects(self):
+        # 2 โปรเจค (active + inactive) — loop ต้อง cover ทั้งสอง
+        self._seed_url_source(pid="sb-a", sid="sbauto001", auto=True)
+        self._seed_url_source(pid="sb-b", sid="sbauto002", auto=True)
+        # seed chunk cache เก่า — loop ต้องล้าง
+        for sid in ("sbauto001", "sbauto002"):
+            pid = "sb-a" if sid == "sbauto001" else "sb-b"
+            (self.projs / pid / "chunks" / f"{sid}.json").write_text(
+                json.dumps([{"start": 0, "end": 5, "text": "stale"}]), encoding="utf-8")
+        calls = []
+
+        def fake_refetch(src):
+            calls.append(src["id"])
+            return ("เนื้อหาใหม่ล่าสุดที่ยาวพอ", None)
+        orig = server._refetch_url_source
+        server._refetch_url_source = fake_refetch
+        try:
+            stats = server._auto_refresh_tick()
+        finally:
+            server._refetch_url_source = orig
+        self.assertEqual(sorted(calls), ["sbauto001", "sbauto002"])
+        self.assertEqual(len(stats), 2)
+        for pid, sid in (("sb-a", "sbauto001"), ("sb-b", "sbauto002")):
+            self.assertEqual(
+                (self.projs / pid / "text" / f"{sid}.txt").read_text(encoding="utf-8"),
+                "เนื้อหาใหม่ล่าสุดที่ยาวพอ")
+            self.assertFalse(
+                (self.projs / pid / "chunks" / f"{sid}.json").exists())
+            srcs = json.loads(
+                (self.projs / pid / "sources.json").read_text(encoding="utf-8"))
+            self.assertEqual(srcs[0]["chars"], len("เนื้อหาใหม่ล่าสุดที่ยาวพอ"))
+            self.assertIn("fetched_at", srcs[0])
+            self.assertTrue(srcs[0].get("auto"))  # flag ยังคงอยู่
+
+    def test_auto_refresh_tick_skips_non_auto_and_keeps_on_failure(self):
+        (self.projs / "sb-a" / "sources.json").write_text(json.dumps([
+            {"id": "sbauto003", "name": "no auto", "type": "url",
+             "url": "https://y.example.com", "chars": 10, "added_at": "2026-01-01 00:00"},
+            {"id": "sbauto004", "name": "auto fail", "type": "url",
+             "url": "https://z.example.com", "chars": 10, "added_at": "2026-01-01 00:00",
+             "auto": True},
+        ], ensure_ascii=False), encoding="utf-8")
+        (self.projs / "sb-a" / "text" / "sbauto003.txt").write_text(
+            "เนื้อหาเดิมที่ยาวพอสำหรับทดสอบ", encoding="utf-8")
+        (self.projs / "sb-a" / "text" / "sbauto004.txt").write_text(
+            "เนื้อหาเดิมที่ยาวพอสำหรับทดสอบ", encoding="utf-8")
+
+        def fake_refetch(src):
+            if src["id"] == "sbauto004":
+                return None, "ดึง URL ไม่ได้: 404"
+            return ("ไม่ควรเกิดขึ้น", None)
+        orig = server._refetch_url_source
+        server._refetch_url_source = fake_refetch
+        try:
+            stats = server._auto_refresh_tick()
+        finally:
+            server._refetch_url_source = orig
+        self.assertEqual(stats, [])
+        # source ที่ไม่เปิด auto — ไม่ถูกแตะ
+        self.assertEqual(
+            (self.projs / "sb-a" / "text" / "sbauto003.txt").read_text(encoding="utf-8"),
+            "เนื้อหาเดิมที่ยาวพอสำหรับทดสอบ")
+        # source auto ที่ fetch fail — เนื้อหาเดิมคงอยู่
+        self.assertEqual(
+            (self.projs / "sb-a" / "text" / "sbauto004.txt").read_text(encoding="utf-8"),
+            "เนื้อหาเดิมที่ยาวพอสำหรับทดสอบ")
+
     # ---------- LM Studio ----------
     def test_lm_status_endpoint_shape(self):
         orig_up, orig_models = server._lm_server_up, server._lm_loaded_models

@@ -152,6 +152,11 @@ input,textarea,select{font:inherit;color:var(--fg)}
 .src-del{color:var(--muted);font-size:15px;padding:4px 6px;border-radius:6px;opacity:0}
 .src-card:hover .src-del{opacity:1}
 .src-del:hover{color:var(--bad);background:rgba(224,122,106,.12)}
+.src-edit{color:var(--muted);font-size:15px;padding:4px 6px;border-radius:6px;opacity:0}
+.src-card:hover .src-edit{opacity:1}
+.src-edit:hover{color:var(--accent);background:rgba(124,158,255,.12)}
+.auto-badge{display:inline-block;font-size:10px;line-height:1.5;color:var(--good);background:rgba(127,201,139,.1);border:1px solid rgba(127,201,139,.35);border-radius:6px;padding:0 6px;margin-left:6px;white-space:nowrap;flex-shrink:0}
+#authLock.deferred{background:rgba(0,0,0,.62);z-index:40}
 .src-empty{color:var(--muted);font-size:13px;text-align:center;padding:36px 16px;line-height:1.9}
 .src-empty .big{font-size:34px;display:block;margin-bottom:8px}
 .src-warn{color:#e05252;margin-left:6px;cursor:help}
@@ -648,11 +653,30 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
       <div class="field"><label>URL</label><input id="urlInput" placeholder="https://… (เว็บ, PDF, Google Docs/Sheets/Slides)"></div>
       <div class="field"><label>ชื่อ (เลือกได้)</label><input id="urlName" placeholder="ชื่อแหล่งข้อมูล"></div>
       <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="urlTags" class="tags-input" placeholder="เช่น ข่าว, เว็บไซต์"><div class="tags-hint">ใช้กรอง/จัดหมวดแหล่งข้อมูล — สูงสุด 8 tags</div></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer"><input type="checkbox" id="urlAuto" style="margin-top:2px;flex-shrink:0"><span>🔁 อัปเดตอัตโนมัติทุก 1 ชั่วโมง<br><span class="tags-hint" style="display:block">ระบบจะดึงเนื้อหาใหม่จาก URL นี้ให้อัตโนมัติ (เก็บเนื้อหาเดิมไว้ถ้าดึงไม่สำเร็จ)</span></span></label>
     </div>
     <div class="modal-foot">
       <span class="err" id="errUrl"></span>
       <button class="btn-ghost" data-close>ยกเลิก</button>
       <button class="btn-primary" id="urlSubmit">ดึงเนื้อหา</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ovEdit">
+  <div class="modal">
+    <div class="modal-head"><h3>✏️ แก้ไขแหล่งข้อมูล</h3><button class="modal-close" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="field"><label>ชื่อ</label><input id="edName" placeholder="ชื่อแหล่งข้อมูล"></div>
+      <div class="field" id="edUrlField" style="display:none"><label>URL</label><input id="edUrl" placeholder="https://…"><div class="tags-hint">เปลี่ยน URL = ระบบจะดึงเนื้อหาใหม่ให้ทันที</div></div>
+      <div class="field" id="edTextField" style="display:none"><label>เนื้อหา</label><textarea id="edText" placeholder="เนื้อหา…"></textarea></div>
+      <div class="field"><label>Tags (แยกด้วย , — เลือกได้)</label><input id="edTags" class="tags-input" placeholder="เช่น ข่าว, เว็บไซต์"></div>
+      <label id="edAutoWrap" style="display:none;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer"><span style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="edAuto"><b>🔁 อัปเดตอัตโนมัติทุก 1 ชั่วโมง</b></span><span class="tags-hint">ระบบจะดึงเนื้อหาใหม่จาก URL นี้ให้อัตโนมัติ (เก็บเนื้อหาเดิมไว้ถ้าดึงไม่สำเร็จ)</span></label>
+    </div>
+    <div class="modal-foot">
+      <span class="err" id="errEdit"></span>
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="edSubmit">บันทึก</button>
     </div>
   </div>
 </div>
@@ -1067,7 +1091,7 @@ async function api(url, opts={}, ondata=null){
   return r;
 }
 function openModal(id){ $(id).classList.add("open"); }
-function closeModals(){ $$(".overlay").forEach(o=>o.classList.remove("open")); }
+function closeModals(){ $$(".overlay").forEach(o=>o.classList.remove("open")); _authLockEl().classList.remove("deferred"); }
 $$("[data-close]").forEach(b=>b.onclick = closeModals);
 $$(".overlay").forEach(o=>o.addEventListener("click", e=>{ if(e.target===o) closeModals(); }));
 
@@ -1097,7 +1121,15 @@ function setWarmup(show, text){
   w.style.display = show ? "" : "none";
   if(text) w.innerHTML = '<span class="spin">⏳</span> ' + esc(text);
 }
+function _modalOpen(){ return $$(".overlay").some(o=>o.classList.contains("open")); }
 async function loadModels(){
+  // ⏸ พัก background polling ตอนมี modal เปิดอยู่ — กัน 401 (session หมด/zombie tab)
+  // เด้ง lock screen (z-9999, opaque) มาบังฟอร์มที่กำลังพิมพ์อยู่ → เนื้อหา "หาย" ไปต่อหน้า
+  // จะ poll ต่อตอน modal ปิด (reschedule ทุก 5 วิ จนกว่าจะไม่มี modal)
+  if(_modalOpen()){
+    setTimeout(loadModels, 5000);
+    return;
+  }
   let d;
   try{ d = await api("/api/lm/status"); }
   catch(e){
@@ -1220,9 +1252,16 @@ async function loadSources(){
     const tags = (s.tags&&s.tags.length)
       ? '<div class="src-tags">'+s.tags.map(t=>'<span class="tag-chip'+(tagFilter.has(t)?" on":"")+'" data-tag="'+esc(t)+'">'+esc(t)+'</span>').join("")+'</div>'
       : "";
+    const autoBadge = (s.type==="url" && s.auto)
+      ? '<span class="auto-badge" title="🔁 อัปเดตอัตโนมัติทุก 1 ชม. — ดึงล่าสุด: '+(s.fetched_at||"…")+'">🔁 auto'+(s.fetched_at ? ' · '+s.fetched_at.slice(5,10) : '')+'</span>'
+      : "";
+    const editBtn = (s.type==="text" || s.type==="url")
+      ? '<button class="src-edit" title="แก้ไขแหล่งข้อมูล">✏️</button>'
+      : "";
     card.innerHTML = ico +
-      '<div class="src-meta"><div class="src-name">'+esc(s.name)+warn+'</div>' +
+      '<div class="src-meta"><div class="src-name">'+esc(s.name)+warn+autoBadge+'</div>' +
       '<div class="src-sub">'+(s.type==="youtube" ? "YouTube · " : "")+(s.duration ? Math.floor(s.duration/60)+" นาที · " : "")+fmtChars(s.chars)+(s.unreadable ? ' · <span style="color:#e05252">อ่านไม่ได้</span>' : '')+'</div>'+tags+'</div> ' +
+      editBtn +
       '<button class="src-del" title="ลบ">🗑</button>';
     card.onclick = (e)=>{
       const chip = e.target.closest(".tag-chip");
@@ -1232,12 +1271,12 @@ async function loadSources(){
         loadSources();
         return;
       }
-      if(e.target.closest(".src-del")) return;
+      if(e.target.closest(".src-del") || e.target.closest(".src-edit")) return;
       selectedSource = (selectedSource===s.id) ? null : s.id;
       if(selectedSource) lsSet("sel", selectedSource); else lsDel("sel");
       loadSources();
     };
-    card.ondblclick = (e)=>{ if(!e.target.closest(".src-del")) openView(s); };
+    card.ondblclick = (e)=>{ if(!e.target.closest(".src-del") && !e.target.closest(".src-edit")) openView(s); };
     card.querySelector(".src-del").onclick = async (e)=>{
       e.stopPropagation();
       if(!confirm('ลบ "'+s.name+'" ?')) return;
@@ -1246,6 +1285,8 @@ async function loadSources(){
       toast("ลบแล้ว");
       loadSources();
     };
+    const ed = card.querySelector(".src-edit");
+    if(ed) ed.onclick = (e)=>{ e.stopPropagation(); openEditSource(s); };
     list.appendChild(card);
   }
   // export scope hint (right pane)
@@ -1389,6 +1430,42 @@ async function openView(s, q="", cite=null){
   }
 }
 
+/* ---------- edit source (PATCH /api/sources/<sid>) ---------- */
+async function openEditSource(s){
+  $("#errEdit").textContent = "";
+  $("#edName").value = s.name || "";
+  $("#edTags").value = (s.tags || []).join(", ");
+  const isUrl = s.type === "url", isText = s.type === "text";
+  $("#edUrlField").style.display = isUrl ? "" : "none";
+  $("#edTextField").style.display = isText ? "" : "none";
+  $("#edAutoWrap").style.display = isUrl ? "flex" : "none";
+  if(isUrl){ $("#edUrl").value = s.url || ""; $("#edAuto").checked = !!s.auto; }
+  if(isText){
+    let t = "";
+    try{ t = ((await api("/api/sources/" + s.id + "/text")).text) || ""; }catch(e){ t = ""; }
+    $("#edText").value = t;
+  }
+  $("#edSubmit").dataset.sid = s.id;
+  openModal("#ovEdit");
+}
+$("#edSubmit").onclick = async ()=>{
+  const sid = $("#edSubmit").dataset.sid;
+  if(!sid) return;
+  const isUrl = $("#edUrlField").style.display !== "none";
+  const body = { name: $("#edName").value.trim(), tags: parseTags($("#edTags").value) };
+  if(isUrl){ body.url = $("#edUrl").value.trim(); body.auto = $("#edAuto").checked; }
+  else { body.text = $("#edText").value.trim(); }
+  if(!body.name){ $("#errEdit").textContent = "ชื่อไม่อาจว่าง"; return; }
+  if(isUrl && !body.url){ $("#errEdit").textContent = "URL ไม่อาจว่าง"; return; }
+  const b = $("#edSubmit"); b.disabled = true; b.textContent = "กำลังบันทึก…";
+  try{
+    await api("/api/sources/" + sid, { method: "PATCH", body });
+    closeModals(); toast("บันทึกแล้ว"); loadSources();
+  }catch(e){
+    $("#errEdit").textContent = e.message;
+  }finally{ b.disabled = false; b.textContent = "บันทึก"; }
+};
+
 /* ---------- add source modals ---------- */
 $("#btnText").onclick = ()=>{ $("#errText").textContent=""; $("#txtName").value=""; $("#txtContent").value=""; $("#txtTags").value=""; openModal("#ovText"); };
 $("#textSubmit").onclick = async ()=>{
@@ -1401,13 +1478,13 @@ $("#textSubmit").onclick = async ()=>{
   }catch(e){ $("#errText").textContent = e.message; }
 };
 
-$("#btnUrl").onclick = ()=>{ $("#errUrl").textContent=""; $("#urlInput").value=""; $("#urlName").value=""; $("#urlTags").value=""; openModal("#ovUrl"); };
+$("#btnUrl").onclick = ()=>{ $("#errUrl").textContent=""; $("#urlInput").value=""; $("#urlName").value=""; $("#urlTags").value=""; $("#urlAuto").checked=false; openModal("#ovUrl"); };
 $("#urlSubmit").onclick = async ()=>{
   const url = $("#urlInput").value.trim();
   if(!url){ $("#errUrl").textContent = "กรอก URL"; return; }
   $("#errUrl").textContent = "กำลังดึงเนื้อหา…";
   try{
-    const d = await api("/api/sources", {method:"POST", body:{kind:"url", url, name: $("#urlName").value.trim(), tags: parseTags($("#urlTags").value)}});
+    const d = await api("/api/sources", {method:"POST", body:{kind:"url", url, name: $("#urlName").value.trim(), tags: parseTags($("#urlTags").value), auto: $("#urlAuto").checked}});
     closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources();
   }catch(e){ $("#errUrl").textContent = e.message; }
 };
@@ -2674,6 +2751,16 @@ function authNeedLogin(){
   authState.enabled = true;
   authState.authenticated = false;
   authState.setup = false;
+  // 🛡 ถ้ามีฟอร์มเปิดอยู่ (modal) → ห้ามบังด้วย lock screen opaque (z-9999):
+  // bug เดิม — 401 จาก zombie tab เด้ง lock ระหว่างที่ user พิมพ์
+  // → เนื้อหา "หาย" ไปต่อหน้า. ครั้งนี้: lock แบบโปร่ง (z ต่ำกว่า modal) +
+  // ตอนปิด modal จะดึง lock ขึ้นมาเต็มตัว (เนื้อหาไม่เคลียร์เด็ดขาด)
+  if(_modalOpen()){
+    _authLockEl().classList.add("deferred");
+    toast("session หมดอายุ — กรุณาเข้าสู่ระบบใหม่ (เนื้อหาในฟอร์มยังอยู่)", true);
+  }else{
+    _authLockEl().classList.remove("deferred");
+  }
   _authLockEl().classList.remove("hide");
   $("#authTitle").textContent = "เข้าสู่ระบบ SearchBook";
   $("#authSub").textContent = "กรุณาใส่รหัสผ่านเพื่อใช้งาน (session หมดอายุ หรือเพิ่งเปลี่ยนรหัสผ่าน)";
@@ -2699,6 +2786,7 @@ async function _authSubmit(){
       await api("/api/auth/login", { method: "POST", body: { password: pw } });
     }
     authState.enabled = true; authState.authenticated = true; authState.setup = false;
+    _authLockEl().classList.remove("deferred");
     _authLockEl().classList.add("hide");
     $("#authPw").value = ""; $("#authPw2").value = "";
     loadModels();  // resume LM polling (ถูกพักตอน lock)

@@ -1862,6 +1862,7 @@ def api_add_source():
     text = None
     stype = None
     url = None
+    auto_flag = False  # r1: auto-refresh รายชั่วโมง (เฉพาะ url)
     _pending_image = None  # (raw_bytes, ext) สำหรับรูป — บันทึกลง disk หลังได้ sid
     _pending_audio = None  # (raw_bytes, ext, duration) สำหรับเสียง — บันทึกลง disk หลังได้ sid
 
@@ -1926,6 +1927,7 @@ def api_add_source():
             url = (body.get("url") or "").strip()
             if not url:
                 return jsonify({"error": "กรุณาใส่ URL"}), 400
+            auto_flag = bool(body.get("auto"))  # r1: auto-refresh รายชั่วโมง
             if not url.startswith("http"):
                 url = "https://" + url
             name = (body.get("name") or "").strip() or None
@@ -2018,6 +2020,8 @@ def api_add_source():
         _tag_list = [str(t).strip()[:24] for t in _tags_raw if str(t).strip()][:8]
     if _tag_list:
         src["tags"] = _tag_list
+    if stype == "url" and auto_flag:
+        src["auto"] = True  # r1: background thread จะดึงเนื้อหาใหม่ทุก 1 ชม.
     if stype == "image" and _pending_image:
         raw, ext = _pending_image
         (_images_dir() / f"{sid}{ext}").write_bytes(raw)
@@ -2051,6 +2055,78 @@ def api_delete_source(sid):
     for ext in (".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac", ".wma", ".mp4", ".mov", ".webm"):
         (_audio_dir() / f"{sid}{ext}").unlink(missing_ok=True)
     return jsonify({"ok": True})
+
+
+@app.patch("/api/sources/<sid>")
+def api_update_source(sid):
+    """แก้ไขแหล่งข้อมูล: name / tags / url (url เปลี่ยน → re-fetch + re-index อัตโนมัติ) /
+    text (เฉพาะ type=text → เขียนใหม่ + re-index) — แล้วใช้งานต่อได้ทันที"""
+    body = request.get_json(silent=True) or {}
+    if not body:
+        return jsonify({"error": "ไม่มีข้อมูลจะแก้ไข"}), 400
+    with _lock:
+        srcs = _load_sources()
+        src = next((s for s in srcs if s["id"] == sid), None)
+        if not src:
+            return jsonify({"error": "ไม่พบแหล่งข้อมูล"}), 404
+        refetched = False
+        # 1) ชื่อ
+        if "name" in body:
+            nm = (body.get("name") or "").strip()
+            if not nm:
+                return jsonify({"error": "ชื่อไม่อาจว่าง"}), 400
+            src["name"] = nm[:200]
+        # 2) auto refresh (type=url) — toggle auto-refresh รายชั่วโมง
+        if "auto" in body and src.get("type") == "url":
+            if body.get("auto"):
+                src["auto"] = True
+            else:
+                src.pop("auto", None)
+        # 3) tags
+        if "tags" in body:
+            raw = body.get("tags")
+            if isinstance(raw, str):
+                tags = [t.strip() for t in raw.split(",") if t.strip()][:8]
+            elif isinstance(raw, list):
+                tags = [str(t).strip()[:24] for t in raw if str(t).strip()][:8]
+            else:
+                tags = []
+            if tags:
+                src["tags"] = tags
+            else:
+                src.pop("tags", None)
+        # 4) URL (type=url) — เปลี่ยน URL → ดึงเนื้อหาใหม่ทั้งหมด (re-fetch + re-index)
+        if "url" in body and src.get("type") == "url":
+            url = (body.get("url") or "").strip()
+            if not url:
+                return jsonify({"error": "URL ไม่อาจว่าง"}), 400
+            if not url.startswith("http"):
+                url = "https://" + url
+            old_url = src.get("url") or ""
+            if url != old_url:
+                src["url"] = url
+                text, err = _refetch_url_source(src)
+                if err is not None:
+                    return jsonify({"error": "แก้ URL แล้วดึงเนื้อหาใหม่ไม่สำเร็จ: " + err}), 502
+                src["chars"] = len(text)
+                src["fetched_at"] = time.strftime("%Y-%m-%d %H:%M")
+                _source_text_path(sid).write_bytes(
+                    crypto_store.encrypt_content(text.encode("utf-8")))
+                _chunk_path(sid).unlink(missing_ok=True)
+                invalidate_embeddings(sid)
+                refetched = True
+        # 5) เนื้อหา (type=text) — เขียนใหม่ + re-index
+        if "text" in body and src.get("type") == "text":
+            text = (body.get("text") or "").strip()
+            if not text:
+                return jsonify({"error": "เนื้อหาไม่อาจว่าง"}), 400
+            src["chars"] = len(text)
+            _source_text_path(sid).write_bytes(
+                crypto_store.encrypt_content(text.encode("utf-8")))
+            _chunk_path(sid).unlink(missing_ok=True)
+            invalidate_embeddings(sid)
+        _save_sources(srcs)
+    return jsonify({"ok": True, "source": src, "refetched": refetched})
 
 
 @app.get("/image/<sid>")
@@ -2734,6 +2810,46 @@ def api_chat_stream():
 # ---------------- API: อัปรูป → ถาม AI เปรียบเทียบฐานข้อมูล ----------------
 
 
+def _refetch_url_source(src):
+    """ดึงเนื้อหาจาก URL ของ source → (text, err): text=None = ล้มเหลว (err = ข้อความ).
+    ใช้ซ้ำใน endpoint refetch แบบ manual + background thread auto-refresh รายชั่วโมง."""
+    url = (src.get("url") or "").strip()
+    if not url:
+        return None, "แหล่งข้อมูลนี้ไม่มี URL (เป็นไฟล์ในเครื่อง)"
+    if not url.startswith("http"):
+        url = "https://" + url
+    try:
+        gk = _google_kind(url)
+        if gk:
+            text = _google_export_text(gk[0], gk[1])
+        else:
+            if re.search(r"icloud\.com/", url):
+                return None, "ลิงก์ iCloud ต้องล็อกอิน — เซฟไฟล์ลงเครื่องแล้วอัปเป็นไฟล์แทน"
+            r = requests.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0 (SearchBook)"})
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if "pdf" in ctype:
+                text = _pdf_extract_text(r.content)
+                if not _has_meaningful_text(text):
+                    text = _pdf_vision_text(r.content, src.get("name") or "PDF", LM_STUDIO_MODEL)
+            elif "html" in ctype or (r.text or "")[:200].lstrip().lower().startswith(("<!doctype", "<html")):
+                soup = BeautifulSoup(r.text, "html.parser")
+                for tag in soup(["script", "style", "nav", "footer", "aside", "form", "noscript", "header"]):
+                    tag.decompose()
+                text = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n"))
+                if not _has_meaningful_text(text):
+                    return None, "หน้าเว็บนี้ต้องล็อกอิน หรือไม่มีเนื้อหาที่อ่านได้ — แชร์ลิงก์แบบสาธารณะแล้วลองใหม่"
+            else:
+                text = r.text
+    except ValueError as e:
+        return None, str(e)
+    except Exception as e:
+        return None, f"ดึง URL ไม่ได้: {e}"
+    text = re.sub(r"\n{3,}", "\n\n", text or "").strip()
+    if not _has_meaningful_text(text):
+        return None, "เนื้อหาที่อ่านได้น้อยเกินไป (อาจเป็นหน้า login) — แชร์ลิงก์แบบสาธารณะแล้วลองใหม่"
+    return text, None
+
+
 @app.post("/api/sources/<sid>/refetch")
 def api_refetch_source(sid):
     """ดึงเนื้อหาจาก URL ของ source นี้ใหม่ — ใช้เมื่อเก็บตอนแรกได้หน้า login/ว่าง"""
@@ -2742,41 +2858,9 @@ def api_refetch_source(sid):
         src = next((s for s in srcs if s["id"] == sid), None)
         if not src:
             return jsonify({"error": "ไม่พบแหล่งข้อมูลนี้"}), 404
-        url = (src.get("url") or "").strip()
-        if not url:
-            return jsonify({"error": "แหล่งข้อมูลนี้ไม่มี URL (เป็นไฟล์ในเครื่อง)"}), 400
-        if not url.startswith("http"):
-            url = "https://" + url
-        text = None
-        try:
-            gk = _google_kind(url)
-            if gk:
-                text = _google_export_text(gk[0], gk[1])
-            else:
-                if re.search(r"icloud\.com/", url):
-                    return jsonify({"error": "ลิงก์ iCloud ต้องล็อกอิน — เซฟไฟล์ลงเครื่องแล้วอัปเป็นไฟล์แทน"}), 400
-                r = requests.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0 (SearchBook)"})
-                ctype = (r.headers.get("Content-Type") or "").lower()
-                if "pdf" in ctype:
-                    text = _pdf_extract_text(r.content)
-                    if not _has_meaningful_text(text):
-                        text = _pdf_vision_text(r.content, src.get("name") or "PDF", LM_STUDIO_MODEL)
-                elif "html" in ctype or (r.text or "")[:200].lstrip().lower().startswith(("<!doctype", "<html")):
-                    soup = BeautifulSoup(r.text, "html.parser")
-                    for tag in soup(["script", "style", "nav", "footer", "aside", "form", "noscript", "header"]):
-                        tag.decompose()
-                    text = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n"))
-                    if not _has_meaningful_text(text):
-                        return jsonify({"error": "หน้าเว็บนี้ต้องล็อกอิน หรือไม่มีเนื้อหาที่อ่านได้ — แชร์ลิงก์แบบสาธารณะแล้วลองใหม่"}), 400
-                else:
-                    text = r.text
-        except ValueError as e:
-            return jsonify({"error": str(e)}), 400
-        except Exception as e:
-            return jsonify({"error": f"ดึง URL ไม่ได้: {e}"}), 502
-        text = re.sub(r"\n{3,}", "\n\n", text or "").strip()
-        if not _has_meaningful_text(text):
-            return jsonify({"error": "เนื้อหาที่อ่านได้น้อยเกินไป (อาจเป็นหน้า login) — แชร์ลิงก์แบบสาธารณะแล้วลองใหม่"}), 400
+        text, err = _refetch_url_source(src)
+        if err is not None:
+            return jsonify({"error": err}), (502 if err.startswith("ดึง URL ไม่ได้") else 400)
         src["chars"] = len(text)
         src["fetched_at"] = time.strftime("%Y-%m-%d %H:%M")
         _source_text_path(sid).write_bytes(crypto_store.encrypt_content(text.encode("utf-8")))
@@ -3722,6 +3806,66 @@ def _daily_backup_loop():
 
 
 threading.Thread(target=_daily_backup_loop, daemon=True).start()
+
+
+# ---------------- r1: auto refresh แหล่ง URL (รายชั่วโมง) ----------------
+AUTO_REFRESH_INTERVAL = 3600  # 1 ชั่วโมง
+
+
+def _auto_refresh_tick():
+    """1 รอบ — ดึงเนื้อหาใหม่จากทุก url source ที่เปิด auto=True ทุกโปรเจค
+    (ไม่ขึ้นกับ active project ตอนนั้น — iterate projects เอง)
+    ดึงไม่สำเร็จ (ต้องล็อกอิน/ออฟไลน์) = เก็บเนื้อหาเดิม — log อย่างเดียว ไม่ raise."""
+    stats = []
+    now = time.strftime("%Y-%m-%d %H:%M")
+    for p in _load_projects():
+        pid = p.get("id")
+        if not pid or _is_trashed(p):
+            continue
+        root = _proj_root(pid)
+        srcs = _load_sources_for(pid)
+        targets = [s for s in srcs if s.get("type") == "url" and s.get("auto") and s.get("id")]
+        if not targets:
+            continue
+        changed = 0
+        for src in targets:
+            sid = src["id"]
+            try:
+                text, err = _refetch_url_source(src)
+            except Exception as e:
+                text, err = None, f"ดึง URL ไม่ได้: {e}"
+            if text is None:
+                print(f"[auto-refresh] {pid}/{sid} ({src.get('name') or ''}): {err}", flush=True)
+                continue
+            src["chars"] = len(text)
+            src["fetched_at"] = now
+            (root / "text" / f"{sid}.txt").write_bytes(
+                crypto_store.encrypt_content(text.encode("utf-8")))
+            (root / "chunks" / f"{sid}.json").unlink(missing_ok=True)
+            (root / "embeds" / f"{sid}.json").unlink(missing_ok=True)
+            changed += 1
+        if changed:
+            ppath = root / "sources.json"
+            ppath.parent.mkdir(parents=True, exist_ok=True)
+            crypto_store.write_text_file(
+                ppath, json.dumps(srcs, ensure_ascii=False, indent=2))
+            stats.append((pid, changed, len(targets)))
+            print(f"[auto-refresh] {pid}: อัปเดต {changed}/{len(targets)} แหล่ง เมื่อ {now}", flush=True)
+    return stats
+
+
+def _auto_refresh_loop():
+    """timer daemon — ทุก 1 ชั่วโมง (รอบแรก 2 นาทีหลัง start)"""
+    time.sleep(120)
+    while True:
+        try:
+            _auto_refresh_tick()
+        except Exception as e:
+            print(f"[auto-refresh] loop error: {e}", flush=True)
+        time.sleep(AUTO_REFRESH_INTERVAL)
+
+
+threading.Thread(target=_auto_refresh_loop, daemon=True).start()
 
 
 @app.get("/api/backup")
