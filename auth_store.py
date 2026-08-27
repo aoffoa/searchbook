@@ -13,7 +13,7 @@
   }
 
 - password เก็บเฉพาะ hash (PBKDF2, ไม่ plaintext) — ไม่ได้เก็บใน .env
-- session: server สร้าง session key (hex 32B) ให้ browser เป็น cookie httpOnly
+  - session: server issues a 256-bit key per login as an httpOnly cookie; with SessionStore(persist_path) keys also survive server restarts (chmod-600 file, same trust model as api_token in auth.json)
   (token ตัวจริงเก็บใน dict ในหน่วยความจำ — ไม่ลง disk)
 - ถ้า auth.json ยังไม่มี → ระบบ "ยังไม่ตั้ง password" (open) — UI จะให้ตั้งครั้งแรก
 - api_token: ถ้าตั้งไว้, request ที่ส่ง X-SearchBook-Token ถูก bypass gate
@@ -137,16 +137,64 @@ def api_token_ok(path, token: str) -> bool:
 # ---------------- session keys (in-memory, server side) ----------------
 
 class SessionStore:
-    """session key → expiry (epoch). In-memory — restart = ต้อง login ใหม่
-    (local-only app, ไม่เก็บ token บน disk)."""
+    """session key -> expiry (epoch).
 
-    def __init__(self):
+    In-memory by default. Pass `persist_path` (a Path or a zero-arg callable
+    returning a Path) to also survive restarts: the key->expiry map is kept in
+    a chmod-600 JSON file and reloaded on the next start. The file stores only
+    opaque 256-bit session keys + expiry — no password material. If the path
+    resolves to something unwritable, persistence is best-effort and the
+    in-memory behaviour still holds.
+    """
+
+    def __init__(self, persist_path=None):
+        self._path = persist_path  # None | Path | callable->Path
         self._sessions = {}
+        if persist_path is not None:
+            self._load()
+
+    # ---------- persistence helpers ----------
+
+    def _resolve(self):
+        if self._path is None:
+            return None
+        return self._path() if callable(self._path) else self._path
+
+    def _load(self):
+        p = self._resolve()
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        now = time.time()
+        if isinstance(doc, dict):
+            for k, exp in doc.items():
+                if isinstance(exp, (int, float)) and exp > now:
+                    self._sessions[str(k)] = exp
+
+    def _save(self):
+        p = self._resolve()
+        if p is None:
+            return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.parent / (p.name + ".tmp")
+            tmp.write_text(json.dumps(self._sessions), encoding="utf-8")
+            try:
+                os.chmod(tmp, 0o600)
+            except Exception:
+                pass
+            os.replace(tmp, p)
+        except Exception:
+            pass  # best-effort: in-memory sessions still work
+
+    # ---------- API (surface unchanged) ----------
 
     def issue(self) -> str:
         self._prune()
         key = secrets.token_hex(32)
         self._sessions[key] = time.time() + SESSION_TTL
+        self._save()
         return key
 
     def valid(self, key) -> bool:
@@ -157,16 +205,27 @@ class SessionStore:
             return False
         if exp < time.time():
             self._sessions.pop(key, None)
+            self._save()
             return False
         return True
 
     def revoke(self, key):
-        self._sessions.pop(key, None)
+        if self._sessions.pop(key, None) is not None:
+            self._save()
 
     def revoke_all(self):
-        self._sessions.clear()
+        if self._sessions:
+            self._sessions.clear()
+            self._save()
 
     def _prune(self):
         now = time.time()
-        for k in [k for k, exp in self._sessions.items() if exp < now]:
+        dead = [k for k, exp in self._sessions.items() if exp < now]
+        for k in dead:
             self._sessions.pop(k, None)
+        if dead:
+            self._save()
+
+    @property
+    def count(self) -> int:
+        return len(self._sessions)

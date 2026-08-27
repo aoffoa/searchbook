@@ -318,7 +318,8 @@ _lock = threading.Lock()
 # Gate: ถ้าตั้ง password แล้ว → /api/* ทุกตัวต้อง login (session cookie)
 # หรือส่ง X-SearchBook-Token (cron/สคริปต์ — token จาก data/auth.json, ใส่ใน .env ได้)
 # ยังไม่ตั้ง password → open (UI จะให้ตั้งครั้งแรก)
-_SESSIONS = auth_store.SessionStore()
+# persist_path เป็น lambda (อ่าน DATA ตอนเรียก) เพื่อให้ test monkeypatch server.DATA ได้ตาม
+_SESSIONS = auth_store.SessionStore(persist_path=lambda: DATA / "sessions.json")
 SESSION_COOKIE = "sb_session"
 PUBLIC_PATHS = {  # เปิดให้เรียกก่อน login (UI ต้องถามรหัสก่อน)
     "/api/auth/status",
