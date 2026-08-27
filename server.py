@@ -1510,6 +1510,11 @@ def _llm_once(messages, model, temperature=0.3, max_tokens=4000):
         "max_tokens": max_tokens,
         # thinking models (qwen3.x) — ปิด thinking ให้ตอบตรงๆ ไม่เปลือง token
         "chat_template_kwargs": {"enable_thinking": False},
+        # NOTE: these LM Studio builds IGNORE enable_thinking=false (verified
+        # 2026-08-27) - thinking then eats the whole max_tokens budget and the
+        # answer comes back empty (finish_reason=length). reasoning_effort=none
+        # is the only switch they actually honor.
+        "reasoning_effort": "none",
     }
     r = requests.post(url, headers=headers, json=payload, timeout=(10, 900))
     r.raise_for_status()
@@ -2656,6 +2661,11 @@ def llm_stream(messages, model, temperature=0.4, max_tokens=4000):
         "max_tokens": max_tokens,
         # thinking models (qwen3.x) — ปิด thinking ให้ตอบตรงๆ ไม่เปลือง token
         "chat_template_kwargs": {"enable_thinking": False},
+        # NOTE: these LM Studio builds IGNORE enable_thinking=false (verified
+        # 2026-08-27) - thinking then eats the whole max_tokens budget and the
+        # answer comes back empty (finish_reason=length). reasoning_effort=none
+        # is the only switch they actually honor.
+        "reasoning_effort": "none",
     }
     with requests.post(url, headers=headers, json=payload, stream=True, timeout=(10, 600)) as r:
         r.raise_for_status()
@@ -3064,6 +3074,8 @@ def api_suggestions():
                 # NOTE: thinking-mode Qwen spends 1k+ tokens thinking before content —
                 # 400 budget made it hit finish_reason=length with empty content (verified).
                 "max_tokens": 1200,
+                # thinking off - same reason as llm_stream (thinking eats the budget)
+                "reasoning_effort": "none",
                 "stream": False,
                 "messages": [
                     {
@@ -3336,6 +3348,7 @@ def _audio_overview_worker(job_id, topic, srcs, pid=None):
                     "model": LM_STUDIO_MODEL,
                     "temperature": 0.8,
                     "max_tokens": 2600,
+                    "reasoning_effort": "none",
                     "stream": False,
                     "messages": [
                         {
