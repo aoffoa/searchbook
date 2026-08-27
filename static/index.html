@@ -214,6 +214,7 @@ input,textarea,select{font:inherit;color:var(--fg)}
 .msg-body{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 13px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;min-width:0}
 .msg.user .msg-body{background:#31405f;border-color:#3d5178}
 .msg-body .err{color:var(--bad)}
+.msg-body .thinking{color:var(--muted);font-style:italic;font-size:12.5px}
 .msg-body .typing::after{content:"▋";animation:blink 1s infinite}
 @keyframes blink{50%{opacity:0}}
 .cites{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
@@ -915,7 +916,7 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
-const $$ = s => document.querySelectorAll(s);
+const $$ = s => [...document.querySelectorAll(s)];
 const app = $("#app");
 
 let sources = [];
@@ -1133,6 +1134,7 @@ async function loadModels(){
   // ⏸ พัก background polling ตอนมี modal เปิดอยู่ — กัน 401 (session หมด/zombie tab)
   // เด้ง lock screen (z-9999, opaque) มาบังฟอร์มที่กำลังพิมพ์อยู่ → เนื้อหา "หาย" ไปต่อหน้า
   // จะ poll ต่อตอน modal ปิด (reschedule ทุก 5 วิ จนกว่าจะไม่มี modal)
+  try{
   if(_modalOpen()){
     setTimeout(loadModels, 5000);
     return;
@@ -1189,6 +1191,10 @@ async function loadModels(){
     setWarmup(true, "กำลังโหลดโมเดล " + selv + " ครั้งแรก… อาจใช้เวลาสักครู่");
   } else setWarmup(false);
   setTimeout(loadModels, 5000);
+  }catch(e){
+    // 🛟 self-heal: error ใด ๆ ก็ตาม (ไม่ว่าจาก api/_modalOpen/$) ต้องไม่ฆ่า polling chain — reschedule ต่อ
+    setTimeout(loadModels, 5000);
+  }
 }
 loadModels();
 // 🔒 badge — สถานะ encryption-at-rest (เรียกครั้งเดียวตอน boot)
@@ -1898,21 +1904,23 @@ async function askAi(text, mode){
   const uBody = addMsg("user", esc(text), cmpShot, null, nowTs, userMid);
   withCopyBtn(uBody, "คัดลอกคำถามนี้");
   stampTime(uBody, nowTs);
-  const msgEl = addMsg("ai", '<span class="typing"></span>');
+  const msgEl = addMsg("ai", '<span class="thinking">กำลังเตรียมคำตอบ…</span><span class="typing"></span>');
   const chatBtn = $("#sendBtn");
   chatBusy = true; chatBtn.disabled = true;
   // Warmup: model ที่เลือกยังไม่อยู่ใน memory → แสดง "กำลังโหลดโมเดล" จนกว่า token แรก
   const _wm = $("#modelSel").value;
   if(_wm && lmLoaded.length && !lmLoaded.includes(_wm)) setWarmup(true, "กำลังโหลดโมเดล " + _wm + " ครั้งแรก… อาจใช้เวลาสักครู่");
-  // timeout + abort: ถ้า stream ไม่ส่งข้อมูลเลยเกิน 120s ให้ abort จริง (signal ต่อเข้า fetch)
-  // ไม่ให้ปุ่มส่งค้าง disabled ถาวรอีก
+  // timeout + abort: ถ้า stream ไม่ส่งข้อมูลเลยเกิน 180s ให้ abort จริง (signal ต่อเข้า fetch)
+  // ไม่ให้ปุ่มส่งค้าง disabled ถาวรอีก (ปกติไม่ทัน abort แล้ว เพราะ reasoning ถูก stream ออกมาตลอด)
   const ac = new AbortController();
   let lastActive = Date.now();
   const tick = setInterval(() => {
-    if (Date.now() - lastActive > 120000) { try{ ac.abort(); }catch(_){} }
+    if (Date.now() - lastActive > 180000) { try{ ac.abort(); }catch(_){} }
   }, 5000);
   let acc = "";
   let curCites = [];
+  let thinkSecs = 0;        // อัปเดต UI "กำลังคิด… N วิ" เฉพาะตอนที่วินาทีเปลี่ยน (ลด innerHTML churn)
+  const thinkStart = Date.now();
   const body = {message: text, model: $("#modelSel").value, source_ids: scopeIds(), mode, history: hist};
   if(mode === "summarize"){ body.source_id = selectedSource; }
   try{
@@ -1929,8 +1937,18 @@ async function askAi(text, mode){
         acc = fin;
       }
       lastCites = curCites;
-      const full = acc;
-      msgEl.innerHTML = renderChat(full, curCites);
+      if(!acc && !d.done){
+        // ยังไม่มีคำตอบ (เตรียม RAG / โหลดโมเดล / thinking model กำลังคิด)
+        // แสดง "กำลังคิด… N วิ" แบบ real-time — เดิม UI ค้างเงียบ 30-120s
+        // จน watchdog abort → ดูเหมือนต่อ LM Studio ไม่ได้
+        const secs = Math.max(1, Math.round((Date.now() - thinkStart)/1000));
+        if(secs !== thinkSecs){
+          thinkSecs = secs;
+          msgEl.innerHTML = '<span class="thinking">🧠 กำลังคิด… ' + secs + ' วิ</span><span class="typing"></span>';
+        }
+      } else if(d.t || d.done){
+        msgEl.innerHTML = renderChat(acc, curCites);
+      }
       $("#chatMsgs").scrollTop = $("#chatMsgs").scrollHeight;
     });
     if(!acc) msgEl.innerHTML = '<span class="err">AI ไม่ได้ตอบอะไร (ตรวจสอบ LM Studio)</span>';
@@ -1959,7 +1977,7 @@ async function askAi(text, mode){
       }catch(e){}
     }
   }catch(e){
-    const m = (e && e.name === "AbortError") ? "AI ค้างนานเกิน 2 นาที — ยกเลิกคำขอนี้แล้ว (ตรวจ LM Studio หน่อย)" : (e && e.message) || "เกิดข้อผิดพลาด";
+    const m = (e && e.name === "AbortError") ? "AI ค้างนานเกิน 3 นาที — ยกเลิกคำขอนี้แล้ว (ตรวจ LM Studio หน่อย)" : (e && e.message) || "เกิดข้อผิดพลาด";
     msgEl.innerHTML = '<span class="err">⚠️ ' + esc(m) + '</span>';
   }
   clearInterval(tick);

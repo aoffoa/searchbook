@@ -2623,6 +2623,13 @@ def api_lm_open():
 
 
 def llm_stream(messages, model, temperature=0.4, max_tokens=4000):
+    """Stream (content, reasoning) tuples from LM Studio.
+
+    thinking models (qwen3.x) emit `reasoning_content` deltas for a long time
+    before any `content` — old code dropped them, so the UI showed nothing for
+    30–120s and the frontend watchdog aborted the stream (looked like "can't
+    connect"). Forward reasoning as its own channel so the UI can show progress.
+    """
     url = LM_STUDIO_URL + "/chat/completions"
     headers = {
         "Authorization": f"Bearer {LM_STUDIO_API_KEY}",
@@ -2653,11 +2660,13 @@ def llm_stream(messages, model, temperature=0.4, max_tokens=4000):
             except Exception:
                 continue
             try:
-                delta = obj["choices"][0]["delta"].get("content")
+                delta = obj["choices"][0]["delta"]
             except Exception:
-                delta = None
-            if delta:
-                yield delta
+                continue
+            content = delta.get("content")
+            reasoning = delta.get("reasoning_content") or ""
+            if content or reasoning:
+                yield content or "", reasoning
 
 
 # ---------------- API: chat (SSE) ----------------
@@ -2790,8 +2799,12 @@ def api_chat_stream():
 
     def gen():
         try:
-            for tok in llm_stream(messages, model):
-                yield "data: " + json.dumps({"t": tok}, ensure_ascii=False) + "\n\n"
+            for content, reasoning in llm_stream(messages, model):
+                if content:
+                    yield "data: " + json.dumps({"t": content}, ensure_ascii=False) + "\n\n"
+                if reasoning:
+                    # thinking progress — UI แสดง "กำลังคิด…" ไม่ให้ค้างเงียบ (ดูเป็นต่อไม่ได้)
+                    yield "data: " + json.dumps({"r": reasoning}, ensure_ascii=False) + "\n\n"
             yield "data: " + json.dumps({"done": True, "cites": cites}, ensure_ascii=False) + "\n\n"
         except requests.exceptions.ConnectionError:
             yield (
@@ -2947,8 +2960,11 @@ def api_image_compare():
                 )
                 + "\n\n"
             )
-            for tok in llm_stream(messages, model, temperature=0.3):
-                yield "data: " + json.dumps({"t": tok}, ensure_ascii=False) + "\n\n"
+            for content, reasoning in llm_stream(messages, model, temperature=0.3):
+                if content:
+                    yield "data: " + json.dumps({"t": content}, ensure_ascii=False) + "\n\n"
+                if reasoning:
+                    yield "data: " + json.dumps({"r": reasoning}, ensure_ascii=False) + "\n\n"
             yield (
                 "data: "
                 + json.dumps({"done": True, "cites": cites}, ensure_ascii=False)

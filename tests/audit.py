@@ -36,7 +36,7 @@ check("A2c-calcPip floating kept", re.search(r"#calcPip\{position:fixed;right:18
 check("A3-askAi reads chatInput", re.search(r'if\(!text\) text = \(\$\("#chatInput"\)\.value', html) is not None,
       "fix present" if re.search(r'if\(!text\) text = \(\$\("#chatInput"\)\.value', html) else "MISSING!")
 check("A3b-askAi abort signal", "signal: ac.signal" in html)
-check("A3c-askAi AbortError msg", "AI ค้างนานเกิน 2 นาที" in html)
+check("A3c-askAi AbortError msg", 'AI ค้างนานเกิน 3 นาที' in html)
 check("A3d-askAi finally resets chatBusy", re.search(r'finally\{\s*chatBusy = false', html) is not None or ("chatBusy = false; chatBtn.disabled = false" in html))
 # duplicate IDs — check real HTML elements only (not JS template strings)
 ids = re.findall(r'id="([^"]+)"', nojs)
@@ -116,8 +116,15 @@ baks = sorted(os.listdir(os.path.join(D, "data", "backups"))) if os.path.isdir(o
 check("D8-backups exist", len(baks) > 0, f"{len(baks)} backup(s): {baks[-3:]}")
 
 # ---------- 6) server live ----------
+# auth token (data/auth.json) — live API checks need it now that auth is on
+try:
+    _AUTH_TOKEN = json.load(open(os.path.join(D, "data/auth.json"))).get("api_token", "")
+except Exception:
+    _AUTH_TOKEN = ""
 def http(path, method="GET", timeout=8):
     req = urllib.request.Request(f"http://127.0.0.1:8000{path}", method=method)
+    if _AUTH_TOKEN:
+        req.add_header("X-SearchBook-Token", _AUTH_TOKEN)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.read()[:4000]
