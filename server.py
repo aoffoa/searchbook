@@ -2039,6 +2039,14 @@ def api_add_source():
         srcs = _load_sources()
         srcs.append(src)
         _save_sources(srcs)
+    # FEAT: auto-summary - background thread summarizes the new source (does not block upload)
+    # toggle: settings.auto_summary (default True); short sources (<800 chars) are skipped
+    if _load_settings().get("auto_summary", True) and len(text) >= AUTO_SUMMARY_MIN_CHARS:
+        threading.Thread(
+            target=_auto_summary_worker,
+            args=(_active_pid(), sid, name, text),
+            daemon=True,
+        ).start()
     return jsonify({"source": src})
 
 
@@ -2328,11 +2336,15 @@ def api_digest():
         return jsonify({"error": "ไม่พบโปรเจค"}), 404
     pid = pid or _active_pid()
     root = _proj_root(pid)
-    today = time.strftime("%Y-%m-%d")
-    start_ms = int(time.mktime(time.strptime(today, "%Y-%m-%d")) * 1000)
+    # ?date=YYYY-MM-DD — digest of a specific day (default: today).
+    # Used by the 9 AM cron to report *yesterday's* activity.
+    day = (request.args.get("date") or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        day = time.strftime("%Y-%m-%d")
+    start_ms = int(time.mktime(time.strptime(day, "%Y-%m-%d")) * 1000)
 
     msgs = _load_chat(pid)
-    todays = [m for m in msgs if isinstance(m.get("ts"), (int, float)) and m["ts"] >= start_ms]
+    todays = [m for m in msgs if isinstance(m.get("ts"), (int, float)) and start_ms <= m["ts"] < start_ms + 86400000]
     questions = [m for m in todays if m.get("role") == "user"]
     answers = [m for m in todays if m.get("role") == "assistant"]
 
@@ -2341,7 +2353,7 @@ def api_digest():
     if sf.exists():
         try:
             for s in json.loads(crypto_store.read_text_file(sf)):
-                if isinstance(s, dict) and str(s.get("added_at") or "").startswith(today):
+                if isinstance(s, dict) and str(s.get("added_at") or "").startswith(day):
                     new_sources.append({
                         "id": s.get("id"), "name": s.get("name"),
                         "type": s.get("type"), "added_at": s.get("added_at"),
@@ -2351,7 +2363,7 @@ def api_digest():
 
     return jsonify({
         "pid": pid,
-        "date": today,
+        "date": day,
         "n_questions": len(questions),
         "n_answers": len(answers),
         "n_new_sources": len(new_sources),
@@ -3900,6 +3912,57 @@ def _auto_refresh_tick():
     return stats
 
 
+def _write_summary_for(pid, sid, summary, when):
+    """Lock-protected: set `summary` on source `sid` of project `pid`."""
+    with _lock:
+        srcs = _load_sources_for(pid)
+        hit = next((x for x in srcs if x.get("id") == sid), None)
+        if hit is None:
+            return False
+        hit["summary"] = summary[:4000]
+        hit["summary_at"] = when
+        ppath = _proj_root(pid) / "sources.json"
+        crypto_store.write_text_file(
+            ppath, json.dumps(srcs, ensure_ascii=False, indent=2))
+        return True
+
+# ---------------- FEAT: auto-summary on upload ----------------
+AUTO_SUMMARY_MIN_CHARS = 800  # skip trivial sources (short notes, one-liners)
+
+def _auto_summary_worker(pid, sid, name, text):
+    """Background thread: summarize a newly-added source, store `summary` in
+    sources.json. Best-effort — any failure just logs; upload is unaffected."""
+    try:
+        if not text:
+            return
+        if len(text) > SUMMARY_MAX_CHARS:
+            third = SUMMARY_MAX_CHARS // 3
+            mid = len(text) // 2
+            text = (
+                text[:third]
+                + "\n\n[…cut…]…\n\n"
+                + text[mid - third // 2: mid + third // 2]
+                + "\n\n[…cut…]…\n\n"
+                + text[-third:]
+            )
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT + "\n\n## Role: source summary"},
+            {"role": "user", "content": f"สรุปแหล่งข้อมูล «{name}» ให้กระชับเป็นภาษาไทย พร้อมหัวข้อหลัก 3-5 ข้อ:\n\n{text}"},
+        ]
+        parts = []
+        for content, _reasoning in llm_stream(messages, LM_STUDIO_MODEL):
+            if content:
+                parts.append(content)
+        summary = "".join(parts).strip()
+        if not summary:
+            return
+        ok = _write_summary_for(pid, sid, summary, time.strftime("%Y-%m-%d %H:%M"))
+        if ok:
+            print(f"[auto-summary] {pid}/{sid} ({name}): done {len(summary)} chars", flush=True)
+    except Exception as e:
+        print(f"[auto-summary] {pid}/{sid} ({name}): failed {type(e).__name__}: {e}", flush=True)
+
+
 def _auto_refresh_loop():
     """timer daemon — รอบแรก 2 นาทีหลัง start, แล้วพักตาม settings.refresh_interval
     (default 1 ชม. — user เปลี่ยนเป็น 3/6 ชม. ได้ผ่าน dropdown ใน UI)"""
@@ -3962,7 +4025,10 @@ threading.Thread(target=_log_rotate_loop, daemon=True).start()
 # ---------------- user settings (refresh interval) ----------------
 @app.get("/api/settings")
 def api_settings_get():
-    return jsonify({"refresh_interval": _settings_refresh_interval()})
+    return jsonify({
+        "refresh_interval": _settings_refresh_interval(),
+        "auto_summary": _load_settings().get("auto_summary", True),
+    })
 
 
 @app.put("/api/settings")
@@ -3977,7 +4043,15 @@ def api_settings_put():
         s = _load_settings()
         s["refresh_interval"] = v
         _save_settings(s)
-    return jsonify({"ok": True, "refresh_interval": _settings_refresh_interval()})
+    if "auto_summary" in body:
+        s = _load_settings()
+        s["auto_summary"] = bool(body.get("auto_summary"))
+        _save_settings(s)
+    return jsonify({
+        "ok": True,
+        "refresh_interval": _settings_refresh_interval(),
+        "auto_summary": _load_settings().get("auto_summary", True),
+    })
 
 
 @app.get("/api/backup")

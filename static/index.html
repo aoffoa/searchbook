@@ -603,6 +603,7 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
         <option value="10800">3 ชม.</option>
         <option value="21600">6 ชม.</option>
       </select>
+      <label class="mini-toggle" id="autoSumTog" title="🧠 สรุปแหล่งข้อมูลที่เลือกด้วย AI อัตโนมัติ" style="display:flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;user-select:none;color:var(--muted)"><input type="checkbox" id="autoSumChk" style="accent-color:var(--accent);margin:0">🧠</label>
       <button class="mini-btn" id="bulkRefetchBtn" title="ดึงข้อมูลใหม่ทุกแหล่งที่อ่านไม่ได้ (⚠️)" style="display:none">↻⚠</button>
       <button class="mini-btn" id="collapseSources" title="พับ">⟩</button>
     </div>
@@ -748,7 +749,7 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.6)}
 <div class="overlay" id="ovView">
   <div class="modal" style="width:min(760px,94vw)">
     <div class="modal-head"><h3 id="viewTitle">แหล่งข้อมูล</h3><button class="modal-close" data-close>✕</button></div>
-    <div class="modal-body"><div id="viewBacklink"></div><audio id="viewAudio" controls style="display:none;width:100%;margin-bottom:12px"></audio><img id="viewImg" style="display:none;max-width:100%;max-height:300px;border-radius:10px;margin-bottom:12px" alt=""><pre id="viewText" style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#c9c7c4;font-family:inherit"></pre></div>
+    <div class="modal-body"><div id="viewBacklink"></div><audio id="viewAudio" controls style="display:none;width:100%;margin-bottom:12px"></audio><img id="viewImg" style="display:none;max-width:100%;max-height:300px;border-radius:10px;margin-bottom:12px" alt=""><div id="viewSummary" style="display:none;background:rgba(124,158,255,.08);border:1px solid rgba(124,158,255,.25);border-radius:10px;padding:10px 12px;margin-bottom:12px"></div><pre id="viewText" style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#c9c7c4;font-family:inherit"></pre></div>
   </div>
 </div>
 
@@ -1237,6 +1238,8 @@ async function loadAutoInterval(){
     const d = await api("/api/settings");
     const sel = $("#autoInterval");
     if(sel) sel.value = String((d && d.refresh_interval) || 3600);
+    const chk = $("#autoSumChk");
+    if(chk) chk.checked = !!(d && d.auto_summary);
   }catch(e){}
 }
 $("#autoInterval").onchange = async (e) => {
@@ -1246,6 +1249,11 @@ $("#autoInterval").onchange = async (e) => {
     toast("อัปเดตอัตโนมัติทุก " + _autoRefreshLabel(v));
   }catch(err){ toast("บันทึกไม่ได้: " + err.message, true); e.target.value = "3600"; }
 };
+$("#autoSumChk").onchange = async (e) => {
+  try{ await api("/api/settings", {method:"PUT", body:{auto_summary: e.target.checked}}); }
+  catch(err){ e.target.checked = !e.target.checked; }
+};
+function _recheckSummary(){ if($("#autoSumChk").checked) setTimeout(loadSources, 75000); }
 loadAutoInterval();
 async function loadSources(){
   const d = await api("/api/sources");
@@ -1299,11 +1307,14 @@ async function loadSources(){
     const autoBadge = (s.type==="url" && s.auto)
       ? '<span class="auto-badge" title="🔁 อัปเดตอัตโนมัติทุก '+_autoRefreshLabel(parseInt($("#autoInterval").value,10)||3600)+' — ดึงล่าสุด: '+(s.fetched_at||"…")+'">🔁 auto'+(s.fetched_at ? ' · '+s.fetched_at.slice(5,10) : '')+'</span>'
       : "";
+    const sumBadge = s.summary
+      ? '<span class="auto-badge" style="background:rgba(124,158,255,.18);border-color:rgba(124,158,255,.35)" title="🧠 สรุปด้วย AI — ' + (s.summary_at||'') + '">🧠</span>'
+      : "";
     const editBtn = (s.type==="text" || s.type==="url")
       ? '<button class="src-edit" title="แก้ไขแหล่งข้อมูล">✏️</button>'
       : "";
     card.innerHTML = ico +
-      '<div class="src-meta"><div class="src-name">'+esc(s.name)+warn+autoBadge+'</div>' +
+      '<div class="src-meta"><div class="src-name">'+esc(s.name)+warn+autoBadge+sumBadge+'</div>' +
       '<div class="src-sub">'+(s.type==="youtube" ? "YouTube · " : "")+(s.duration ? Math.floor(s.duration/60)+" นาที · " : "")+fmtChars(s.chars)+(s.unreadable ? ' · <span style="color:#e05252">อ่านไม่ได้</span>' : '')+'</div>'+tags+'</div> ' +
       editBtn +
       '<button class="src-del" title="ลบ">🗑</button>';
@@ -1451,6 +1462,12 @@ async function openView(s, q="", cite=null){
   vt.style.display = "";
   vi.style.display = "none";
   openModal("#ovView");
+  const _vs = $("#viewSummary");
+  if(s.summary){
+    _vs.style.display = "";
+    _vs.innerHTML = '<div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">' + "🧠 สรุป (AI)" + (s.summary_at ? " · " + s.summary_at : "") + '</div><div style="font-size:13px;line-height:1.65;white-space:pre-wrap;color:#d8d6d3">' + esc(s.summary) + '</div>';
+  } else _vs.style.display = "none";
+
   try{
     const d = await api("/api/sources/"+s.id+"/text");
     if(s.type === "audio" && s.audio){
@@ -1518,7 +1535,7 @@ $("#textSubmit").onclick = async ()=>{
   if(!name || !content){ $("#errText").textContent = "กรอกชื่อและเนื้อหาให้ครบ"; return; }
   try{
     await api("/api/sources", {method:"POST", body:{kind:"text", name, text: content, tags: parseTags($("#txtTags").value)}});
-    closeModals(); toast("เพิ่มแล้ว: " + name); loadSources();
+    closeModals(); toast("เพิ่มแล้ว: " + name); loadSources(); _recheckSummary();
   }catch(e){ $("#errText").textContent = e.message; }
 };
 
@@ -1529,7 +1546,7 @@ $("#urlSubmit").onclick = async ()=>{
   $("#errUrl").textContent = "กำลังดึงเนื้อหา…";
   try{
     const d = await api("/api/sources", {method:"POST", body:{kind:"url", url, name: $("#urlName").value.trim(), tags: parseTags($("#urlTags").value), auto: $("#urlAuto").checked}});
-    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources();
+    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources(); _recheckSummary();
   }catch(e){ $("#errUrl").textContent = e.message; }
 };
 
@@ -1583,7 +1600,7 @@ $("#fileSubmit").onclick = async ()=>{
   $("#errFile").textContent = "กำลังอ่านไฟล์… (PDF ใหญ่อาจใช้เวลานาที)";
   try{
     const d = await api("/api/sources", {method:"POST", body:fd, isForm:true});
-    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources();
+    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources(); _recheckSummary();
   }catch(e){ $("#errFile").textContent = e.message; }
 };
 
@@ -1595,7 +1612,7 @@ $("#ytSubmit").onclick = async ()=>{
   $("#errYt").textContent = "กำลังดึง transcript…";
   try{
     const d = await api("/api/sources", {method:"POST", body:{kind:"youtube", url, name: $("#ytName").value.trim(), tags: parseTags($("#ytTags").value)}});
-    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources();
+    closeModals(); toast("เพิ่มแล้ว: " + d.source.name); loadSources(); _recheckSummary();
   }catch(e){ $("#errYt").textContent = e.message; }
 };
 
@@ -1633,7 +1650,7 @@ $("#imgSubmit").onclick = async ()=>{
   $("#errImg").textContent = "AI กำลังวิเคราะห์รูป… (30-90 วิ)";
   try{
     const d = await api("/api/sources", {method:"POST", body:fd, isForm:true});
-    closeModals(); toast("วิเคราะห์เสร็จ: " + d.source.name); loadSources();
+    closeModals(); toast("วิเคราะห์เสร็จ: " + d.source.name); loadSources(); _recheckSummary();
   }catch(e){ $("#errImg").textContent = e.message; }
 };
 
@@ -1671,7 +1688,7 @@ $("#audSubmit").onclick = async ()=>{
   $("#errAud").textContent = "กำลังถอดเสียง… (ใช้เวลากับความยาวไฟล์ — ไฟล์ยาว 10 นาทีอาจใช้เวลา 1-3 นาที)";
   try{
     const d = await api("/api/sources", {method:"POST", body:fd, isForm:true});
-    closeModals(); toast("ถอดเสียงเสร็จ: " + d.source.name); loadSources();
+    closeModals(); toast("ถอดเสียงเสร็จ: " + d.source.name); loadSources(); _recheckSummary();
   }catch(e){ $("#errAud").textContent = e.message; }
 };
 
